@@ -652,11 +652,13 @@ static void *wifi_worker(void *arg)
         if (was != wifi_state)
             hiby_debug_log("wifi %ld: state %d -> %d %s", current_tick / HZ,
                            was, wifi_state, ssid);
-        if (was == 2 && wifi_state != 2)
-            /* the network went: why, for whoever reads the card */
-            wifi_debug("{ " WIFI_CLI "status; " WIFI_CLI "scan_results; ifconfig " WIFI_IF
-                       "; rfkill list; dmesg | tail -n 40; } 2>&1");
         unjoined = wifi_state == 1 ? unjoined + 1 : 0;
+        if ((was == 2 && wifi_state != 2) || unjoined == 12)
+            /* the network went, or a minute on has joined nothing (v0.39.5
+               sat like that for hours): why, for whoever reads the card */
+            wifi_debug("{ " WIFI_CLI "status; " WIFI_CLI "list_networks; " WIFI_CLI
+                       "scan_results; ps | grep '[w]pa_supp'; ifconfig " WIFI_IF
+                       "; rfkill list; dmesg | tail -n 40; } 2>&1");
         if (wifi_state == 2)
             patience = 6;
         /* wanted on (a switch off unlinks the file before it kills

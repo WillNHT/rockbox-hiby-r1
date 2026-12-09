@@ -629,8 +629,9 @@ static int bt_parse_devices(const char *cmd, struct bt_device *devs, int count,
 
         char *name;
 
-        /* "[CHG] Device <mac> RSSI: ..." and the like are events */
-        if (!p || strstr(line, "[CHG]") || strstr(line, "[DEL]")
+        /* "[CHG] Device <mac> RSSI: ..." and the like are events; a [NEW]
+           one in the paired list made a stranger paired, and trusted */
+        if (!p || strstr(line, "[CHG]") || strstr(line, "[DEL]") || strstr(line, "[NEW]")
             || strlen(p) < 7 + 17 || p[7 + 2] != ':')
             continue;
         p += 7;
