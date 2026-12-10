@@ -21,7 +21,11 @@ GSRC := glue_test.c $(APPS)/canvas_glue.c $(APPS)/canvas.c
 GBIN := glue_test
 GCFLAGS := $(CFLAGS) -Istubs
 
-all: $(BIN) $(GBIN)
+# The guard clauses and edge cases canvas_test.c does not reach.
+ESRC := edge_test.c $(APPS)/canvas.c
+EBIN := edge_test
+
+all: $(BIN) $(GBIN) $(EBIN)
 
 $(BIN): $(SRC) $(APPS)/canvas.h
 	$(CC) $(CFLAGS) -o $@ $(SRC) $(LDFLAGS)
@@ -29,14 +33,18 @@ $(BIN): $(SRC) $(APPS)/canvas.h
 $(GBIN): $(GSRC) $(APPS)/canvas.h $(APPS)/canvas_glue.h stubs/lcd.h
 	$(CC) $(GCFLAGS) -o $@ $(GSRC) $(LDFLAGS)
 
-test: $(BIN) $(GBIN)
+$(EBIN): $(ESRC) $(APPS)/canvas.h
+	$(CC) $(CFLAGS) -o $@ $(ESRC) $(LDFLAGS)
+
+test: $(BIN) $(GBIN) $(EBIN)
 	./$(BIN)
 	./$(GBIN)
+	./$(EBIN)
 
 dump: $(BIN)
 	./$(BIN) --dump
 
 clean:
-	rm -f $(BIN) $(BIN).exe $(GBIN) $(GBIN).exe *.ppm
+	rm -f $(BIN) $(BIN).exe $(GBIN) $(GBIN).exe $(EBIN) $(EBIN).exe *.ppm
 
 .PHONY: all test dump clean
