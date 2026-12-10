@@ -660,11 +660,13 @@ bool canvas_blur(struct canvas_surface *s, const struct canvas_rect *r,
 static int rounded_sdf_q4(const struct canvas_rect *r, int radius,
                           int px, int py)
 {
-    int x1 = r->x << 4, x2 = (r->x + r->w) << 4;
-    int y1 = r->y << 4, y2 = (r->y + r->h) << 4;
+    /* * 16, not << 4: a rect may start off the surface, and shifting a
+     * negative int is undefined. */
+    int x1 = r->x * 16, x2 = (r->x + r->w) * 16;
+    int y1 = r->y * 16, y2 = (r->y + r->h) * 16;
     int cx = (x1 + x2) / 2, cy = (y1 + y2) / 2;
     int hw = (x2 - x1) / 2, hh = (y2 - y1) / 2;
-    int rad = radius << 4;
+    int rad = radius * 16;
     int qx, qy, mx, my, outside, inside;
 
     if (rad > hw) rad = hw;
