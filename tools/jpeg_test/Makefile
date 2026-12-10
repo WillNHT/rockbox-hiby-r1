@@ -26,18 +26,27 @@ FUZZ     ?= 2000
 SRC := jpeg_test.c $(RECORDER)/jpeg_load.c
 BIN := jpeg_test
 
-all: $(BIN)
+# The entry points, format flags, callbacks and refusals, called the way
+# the rest of Rockbox calls them rather than fuzzed.
+ASRC := api_test.c $(RECORDER)/jpeg_load.c
+ABIN := api_test
+
+all: $(BIN) $(ABIN)
 
 $(BIN): $(SRC) $(RECORDER)/jpeg_load.h $(RECORDER)/jpeg_common.h $(wildcard stubs/*.h)
 	$(CC) $(CFLAGS) -o $@ $(SRC) $(SAN)
 
-test: $(BIN)
+$(ABIN): $(ASRC) $(RECORDER)/jpeg_load.h $(RECORDER)/jpeg_common.h $(wildcard stubs/*.h)
+	$(CC) $(CFLAGS) -o $@ $(ASRC) $(SAN)
+
+test: $(BIN) $(ABIN)
 	./$(BIN) --fuzz $(FUZZ) seeds/*.jpg bad/*.jpg
+	./$(ABIN)
 
 fuzz:
 	$(MAKE) test FUZZ=50000
 
 clean:
-	rm -f $(BIN) $(BIN).exe mutation.jpg
+	rm -f $(BIN) $(BIN).exe $(ABIN) $(ABIN).exe mutation.jpg
 
 .PHONY: all test fuzz clean
