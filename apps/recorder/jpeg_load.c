@@ -1703,7 +1703,11 @@ static void search_restart(struct jpeg *p_jpeg)
     if (p_jpeg->marker_val)
     {
         p_jpeg->marker_val = 0;
-        p_jpeg->bitbuf_bits = p_jpeg->marker_ind;
+        /* keep the bits read after the marker; in a damaged file the
+           marker can come long before it is due, and marker_ind counts
+           far more bits than the buffer holds */
+        if (p_jpeg->marker_ind < p_jpeg->bitbuf_bits)
+            p_jpeg->bitbuf_bits = p_jpeg->marker_ind;
         p_jpeg->marker_ind = 0;
         return;
     }
