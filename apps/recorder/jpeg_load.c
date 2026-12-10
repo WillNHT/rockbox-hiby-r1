@@ -893,10 +893,15 @@ static int read_buf(struct jpeg* p_jpeg, size_t count)
 
 INLINE void fill_buf(struct jpeg* p_jpeg)
 {
-    p_jpeg->buf_left = p_jpeg->read_buf(p_jpeg, MIN(JPEG_READ_BUF_SIZE, p_jpeg->len));
+    /* Once the data is used up, every byte the bit reader still asks for
+       would be another read() that returns nothing; remember the end. */
+    p_jpeg->buf_left = p_jpeg->len ?
+        p_jpeg->read_buf(p_jpeg, MIN(JPEG_READ_BUF_SIZE, p_jpeg->len)) : 0;
     p_jpeg->buf_index = 0;
     if (p_jpeg->buf_left > 0)
         p_jpeg->len -= p_jpeg->buf_left;
+    else
+        p_jpeg->len = 0;
 }
 
 #ifdef HAVE_ALBUMART
@@ -1821,14 +1826,16 @@ static struct img_part *store_row_jpeg(void *jpeg_args)
         /* A file whose header claims more rows than its data holds would
            be decoded from nothing to the end, one empty read per byte -
            minutes for a damaged 10000x10000 cover. The bit buffer holds at
-           most 31 bits and a row takes at least 2, so a valid file starts
-           no more than 16 rows with nothing left to read. */
+           most 31 bits and a block takes at least 2, so a valid file has
+           at most 15 blocks left once there is nothing to read: one row
+           of a wide image, 16 rows of a 1-block one. */
+        int eof_max = 1 + 15 / (p_jpeg->blocks * p_jpeg->x_mbl);
 #ifdef JPEG_FROM_MEM
-        if (p_jpeg->len == 0 && ++p_jpeg->eof_rows > 16)
+        if (p_jpeg->len == 0 && ++p_jpeg->eof_rows > eof_max)
 #else
         if (p_jpeg->buf_left < 1)
             fill_buf(p_jpeg); /* len is not exact here: skips seek past it */
-        if (p_jpeg->buf_left < 1 && ++p_jpeg->eof_rows > 16)
+        if (p_jpeg->buf_left < 1 && ++p_jpeg->eof_rows > eof_max)
 #endif
             return NULL;
         p_jpeg->out_ptr = (unsigned char *)p_jpeg->img_buf;
