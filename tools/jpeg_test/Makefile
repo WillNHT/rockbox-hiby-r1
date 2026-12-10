@@ -12,9 +12,12 @@ RECORDER := ../../apps/recorder
 CC       ?= gcc
 # AddressSanitizer for reads and writes past a buffer, and the UBSan
 # checks for what takes a device down: divide by zero (#195), bounds and
-# null. Not shifts or signed overflow: the decoder relies on both wrapping
-# the way the CPUs we run on do, and a garbled coefficient is harmless.
-SAN      ?= -fsanitize=address -fsanitize=integer-divide-by-zero,bounds,null,vla-bound \
+# null. Not the shifted value or signed overflow: the decoder relies on
+# both wrapping the way the CPUs we run on do, and a garbled coefficient
+# is harmless. The shift *count* is checked: a negative one is undefined
+# even in GCC, and every DC coefficient of every file once shifted by -1.
+SAN      ?= -fsanitize=address \
+            -fsanitize=integer-divide-by-zero,bounds,null,vla-bound,shift-exponent \
             -fno-sanitize-recover=all
 CFLAGS   ?= -O1 -g -std=gnu99 -Wall -Wno-pointer-sign -fno-omit-frame-pointer
 CFLAGS   += $(SAN) -Istubs -I$(RECORDER)

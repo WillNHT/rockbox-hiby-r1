@@ -1872,7 +1872,11 @@ static struct img_part *store_row_jpeg(void *jpeg_args)
                 if (!ci)
 #endif
                 {
-                    s = HUFF_EXTEND(r, s);
+                    /* Category 0 is a zero difference. HUFF_EXTEND would
+                       shift by s - 1 = -1 for it, which is undefined; the
+                       AC path below already skips it the same way. */
+                    if (s)
+                        s = HUFF_EXTEND(r, s);
 #ifdef HAVE_LCD_COLOR
                     p_jpeg->last_dc_val[ci] += s;
                     /* output it (assumes zag[0] = 0) */
