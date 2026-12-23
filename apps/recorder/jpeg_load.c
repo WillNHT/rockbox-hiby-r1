@@ -1136,6 +1136,11 @@ static int process_markers(struct jpeg* p_jpeg)
                                    != p_jpeg->frameheader[1].vertical_sampling)))
                     return -3; /* Unsupported SOF0 subsampling */
                 }
+                /* A single component is sent block by block, whatever its
+                   factors are (A.2.2) */
+                if (n == 1)
+                    p_jpeg->frameheader[0].horizontal_sampling =
+                        p_jpeg->frameheader[0].vertical_sampling = 1;
                 p_jpeg->blocks = n;
                 p_jpeg->components = n;
             }

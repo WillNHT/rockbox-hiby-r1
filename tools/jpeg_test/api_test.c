@@ -631,6 +631,29 @@ static void test_progressive(void)
     free(c);
 }
 
+static void test_gray_sampling(void)
+{
+    /* With one component there is nothing to interleave, so the sampling
+     * factors change nothing; some encoders write 2x2 all the same. */
+    static const char *const files[] = {
+        "seeds/gray.jpg", "seeds/progressive-gray.jpg"
+    };
+    unsigned i;
+
+    printf("- the sampling factors of a grey picture mean nothing\n");
+    for (i = 0; i < 2; i++)
+    {
+        long len, sof;
+        unsigned char *a = slurp(files[i], &len), *b = malloc(len);
+        memcpy(b, a, len);
+        sof = find_marker(b, len, i ? 0xC2 : 0xC0);
+        b[sof + 11] = 0x22;
+        CHECK(same_picture(a, len, b, len), "%s differs at 2x2", files[i]);
+        free(a);
+        free(b);
+    }
+}
+
 int main(void)
 {
     long len;
@@ -650,6 +673,7 @@ int main(void)
     test_refused_headers(seed, len);
     test_unseekable_skip(seed, len);
     test_progressive();
+    test_gray_sampling();
 
     snprintf((char *)buf, 512, "rm -rf %s", tmpdir);
     if (system((char *)buf))
