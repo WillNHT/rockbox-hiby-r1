@@ -76,6 +76,15 @@ typedef uint8_t jpeg_pix_t;
 
 #define MAX_BLOCKS 6
 
+/* Progressive files are read through several bit readers at once, see
+ * prog_init(): that takes a file, and the per component state of colour. */
+#if !defined(JPEG_FROM_MEM) && defined(HAVE_LCD_COLOR)
+#define JPEG_PROGRESSIVE
+#define HUFF_TABLES 4
+#else
+#define HUFF_TABLES 2
+#endif
+
 /* This can't be in jpeg_load.h because plugin.h includes it, and it conflicts
  * with the definition in jpeg_decoder.h
  */
@@ -128,7 +137,7 @@ struct jpeg
 
     int16_t quanttable[4][QUANT_TABLE_LENGTH];/* raw quantization tables 0-3 */
 
-    struct huffman_table hufftable[2]; /* Huffman tables  */
+    struct huffman_table hufftable[HUFF_TABLES]; /* Huffman tables  */
     struct derived_tbl dc_derived_tbls[2]; /* Huffman-LUTs */
     struct derived_tbl ac_derived_tbls[2];
 
@@ -142,6 +151,22 @@ struct jpeg
     bool resize;
     unsigned char buf[JPEG_READ_BUF_SIZE];
     struct img_part part;
+#ifdef JPEG_PROGRESSIVE
+    bool progressive;
+    int16_t *coef; /* one row of MCUs, 64 zig-zag coefficients per block */
+    struct jpeg *scans; /* a reader for each scan, stopped at its own data */
+    int num_scans;
+    /* the rest is only used in the readers in scans[] */
+    int scan_comps; /* number of components in this scan */
+    int ss, se; /* first and last zig-zag index it carries */
+    int ah, al; /* bit position sent before it (0: none), and by it */
+    int comp; /* its component, when it has only one */
+    struct derived_tbl *tbl[3]; /* Huffman-LUT per component */
+    int eobrun; /* blocks still to come with nothing new in them */
+    int mcu_y; /* next row of MCUs */
+    int eof_bytes; /* bytes the bit reader made up past the end of the file */
+    off_t pos; /* where to read on */
+#endif
 };
 
 #ifdef JPEG_FROM_MEM
@@ -901,7 +926,12 @@ INLINE void fill_buf(struct jpeg* p_jpeg)
     if (p_jpeg->buf_left > 0)
         p_jpeg->len -= p_jpeg->buf_left;
     else
+    {
         p_jpeg->len = 0;
+#ifdef JPEG_PROGRESSIVE
+        p_jpeg->eof_bytes++;
+#endif
+    }
 }
 
 #ifdef HAVE_ALBUMART
@@ -1030,6 +1060,18 @@ static int process_markers(struct jpeg* p_jpeg)
 
         c = e_getc(p_jpeg, -1);
         JDEBUGF("marker value %X\n",c);
+#ifdef JPEG_PROGRESSIVE
+        /* Looking for the next scan, from inside the data of the last one.
+           Only Huffman tables may change in between; what comes after the
+           end is another picture, such as a camera's preview. */
+        if (p_jpeg->num_scans)
+        {
+            if ((c & ~7) == 0xD0) /* restart marker */
+                continue;
+            if (c == 0xC0 || c == 0xC2 || c == 0xD9 || c == 0xDB)
+                return -1;
+        }
+#endif
         switch (c)
         {
         case 0xFF: /* Previous FF was fill byte */
@@ -1038,6 +1080,11 @@ static int process_markers(struct jpeg* p_jpeg)
         case 0x00: /* Zero stuffed byte */
             break; /* discard */
 
+#ifdef JPEG_PROGRESSIVE
+        case 0xC2: /* SOF Huff  - Progressive DCT*/
+            p_jpeg->progressive = true;
+            /* fall through */
+#endif
         case 0xC0: /* SOF Huff  - Baseline DCT */
             {
                 JDEBUGF("SOF marker ");
@@ -1095,7 +1142,9 @@ static int process_markers(struct jpeg* p_jpeg)
             break;
 
         case 0xC1: /* SOF Huff  - Extended sequential DCT*/
+#ifndef JPEG_PROGRESSIVE
         case 0xC2: /* SOF Huff  - Progressive DCT*/
+#endif
         case 0xC3: /* SOF Huff  - Spatial (sequential) lossless*/
         case 0xC5: /* SOF Huff  - Differential sequential DCT*/
         case 0xC6: /* SOF Huff  - Differential progressive DCT*/
@@ -1108,7 +1157,7 @@ static int process_markers(struct jpeg* p_jpeg)
         case 0xCE: /* SOF Arith - Differential progressive DCT*/
         case 0xCF: /* SOF Arith - Differential spatial*/
             {
-                return (-4); /* other DCT model than baseline not implemented */
+                return (-4); /* other DCT model not implemented */
             }
 
         case 0xC4: /* Define Huffman Table(s) */
@@ -1124,7 +1173,11 @@ static int process_markers(struct jpeg* p_jpeg)
                     marker_size--;
                     int sum = 0;
                     i = c & 0x0F; /* table index */
+#ifdef JPEG_PROGRESSIVE
+                    if (i >= (p_jpeg->progressive ? HUFF_TABLES : 2))
+#else
                     if (i > 1)
+#endif
                     {
                         return (-5); /* Huffman table index out of range */
                     } else {
@@ -1213,6 +1266,14 @@ static int process_markers(struct jpeg* p_jpeg)
                     p_jpeg->scanheader[i].AC_select = c & 0x0F;
                     marker_size -= 2;
                 }
+#ifdef JPEG_PROGRESSIVE
+                p_jpeg->scan_comps = n;
+                p_jpeg->ss = e_getc(p_jpeg, -1);
+                p_jpeg->se = e_getc(p_jpeg, -1);
+                p_jpeg->ah = (c = e_getc(p_jpeg, -1)) >> 4;
+                p_jpeg->al = c & 0x0F;
+                marker_size -= 3;
+#endif
                 /* skip spectral information */
                 e_skip_bytes(p_jpeg, marker_size);
                 done = true;
@@ -1808,6 +1869,266 @@ static void search_restart(struct jpeg *p_jpeg)
     } /* end slow decode */ \
 }
 
+#ifdef JPEG_PROGRESSIVE
+/* A progressive file sends the picture several times over: first the DC of
+ * every block, then bands of its AC coefficients, then one more bit of
+ * precision for each of them. The usual way to decode that is to keep every
+ * coefficient of the picture until the last scan is in, about 3 MB for a
+ * 1000x1000 cover, which is far more than there is here.
+ *
+ * But every scan runs over the blocks from top to bottom. So prog_init()
+ * steps through the file once and leaves a bit reader at the start of each
+ * scan, and each row of MCUs is then put together by moving all of them on
+ * by one row. It takes the coefficients of a single row, a struct jpeg per
+ * scan (there are about ten) and a seek per scan and row.
+ */
+
+/* Decode what one scan has to say about one block. */
+static void prog_block(struct jpeg *scan, int ci, int16_t *coef)
+{
+    struct derived_tbl *tbl = scan->tbl[ci];
+    const int bit = 1 << scan->al;
+    int k = scan->ss;
+    int s, r; /* huffman values */
+
+    if (k == 0 && scan->ah) /* DC, one more bit */
+    {
+        check_bit_buffer(scan, 1);
+        if (get_bits(scan, 1))
+            coef[0] |= bit;
+        return;
+    }
+    if (k == 0) /* DC, first scan */
+    {
+        huff_decode_dc(scan, tbl, s, r);
+        if (s)
+            scan->last_dc_val[ci] += HUFF_EXTEND(r, s);
+        coef[0] = scan->last_dc_val[ci] * bit;
+        return;
+    }
+
+    for (; k <= scan->se && !scan->eobrun; k++)
+    {
+        huff_decode_ac(scan, tbl, s);
+        r = s >> 4;
+        s &= 15;
+        if (s)
+        {
+            check_bit_buffer(scan, s);
+            s = HUFF_EXTEND(get_bits(scan, s), s);
+        }
+        else if (r != 15)
+        {
+            /* nothing new in the rest of this block and 2^r - 1 more, and
+               r bits of blocks on top */
+            scan->eobrun = 1 << r;
+            if (r)
+            {
+                check_bit_buffer(scan, r);
+                scan->eobrun += get_bits(scan, r);
+            }
+            break;
+        }
+
+        if (!scan->ah)
+            k += r;
+        else
+        {
+            /* r counts only coefficients that are still zero; the others on
+               the way there each get their next bit */
+            for (; k <= scan->se && (coef[k] || r--); k++)
+            {
+                if (!coef[k])
+                    continue;
+                check_bit_buffer(scan, 1);
+                if (get_bits(scan, 1) && !(coef[k] & bit))
+                    coef[k] += coef[k] < 0 ? -bit : bit;
+            }
+        }
+        if (s && k <= scan->se)
+            coef[k] = s * bit;
+    }
+
+    if (scan->eobrun)
+    {
+        scan->eobrun--;
+        for (; scan->ah && k <= scan->se; k++)
+        {
+            if (!coef[k])
+                continue;
+            check_bit_buffer(scan, 1);
+            if (get_bits(scan, 1) && !(coef[k] & bit))
+                coef[k] += coef[k] < 0 ? -bit : bit;
+        }
+    }
+}
+
+/* Move one scan on by a row of MCUs. False once its data has run out. */
+static bool prog_scan_row(struct jpeg *scan)
+{
+    const struct frame_component *fc = &scan->frameheader[scan->comp];
+    const struct frame_component *luma = &scan->frameheader[0];
+    int cols = scan->x_mbl, rows = 1, first = 0;
+    int row, col, i;
+    bool more = true;
+
+    if (scan->scan_comps == 1)
+    {
+        /* A component by itself is sent block by block, row by row, and
+           without the blocks that only fill up the last MCUs. */
+        int w = (scan->x_size * fc->horizontal_sampling
+                 + luma->horizontal_sampling - 1) / luma->horizontal_sampling;
+        int h = (scan->y_size * fc->vertical_sampling
+                 + luma->vertical_sampling - 1) / luma->vertical_sampling;
+        cols = (w + 7) >> 3;
+        rows = MIN(fc->vertical_sampling, ((h + 7) >> 3)
+                   - scan->mcu_y * fc->vertical_sampling);
+        while (scan->mcu_membership[first] != scan->comp)
+            first++;
+    }
+    scan->mcu_y++;
+
+    lseek(scan->fd, scan->pos, SEEK_SET);
+    for (row = 0; row < rows; row++)
+    {
+        for (col = 0; col < cols; col++)
+        {
+            /* Past the end the bit reader hands out zeros, which decode to
+               noise: stop at the last bit that came from the file. */
+            if (scan->eof_bytes && !scan->eobrun &&
+                scan->bitbuf_bits <= 8 * scan->eof_bytes)
+            {
+                more = false;
+                goto out;
+            }
+            if (scan->scan_comps == 1)
+            {
+                const int hs = fc->horizontal_sampling;
+                i = col / hs * scan->blocks + first + row * hs + col % hs;
+                prog_block(scan, scan->comp, scan->coef + i * 64);
+            }
+            else
+            {
+                for (i = 0; i < scan->blocks; i++)
+                    prog_block(scan, scan->mcu_membership[i],
+                               scan->coef + (col * scan->blocks + i) * 64);
+            }
+            if (scan->restart_interval && --scan->restart == 0)
+            {   /* if a restart marker is due: */
+                scan->restart = scan->restart_interval; /* count again */
+                search_restart(scan); /* align the bitstream */
+                scan->last_dc_val[0] = scan->last_dc_val[1] =
+                               scan->last_dc_val[2] = 0; /* reset decoder */
+                scan->eobrun = 0;
+            }
+        }
+    }
+out:
+    scan->pos = lseek(scan->fd, 0, SEEK_CUR);
+    return more;
+}
+
+/* Decode the next row of MCUs into coef. False without its DC, which is the
+ * first scan; the others only add detail, so a file that was cut short
+ * still gives a picture. */
+static bool prog_decode_row(struct jpeg *p_jpeg)
+{
+    int i;
+
+    MEMSET(p_jpeg->coef, 0, p_jpeg->x_mbl * p_jpeg->blocks * 64
+                            * sizeof(int16_t));
+    for (i = 0; i < p_jpeg->num_scans; i++)
+    {
+        if (!prog_scan_row(&p_jpeg->scans[i]) && i == 0)
+            return false;
+        /* don't starve other threads while a row decodes */
+        yield();
+    }
+    return true;
+}
+
+/* Whether a scan header makes sense; if so, set up its component. */
+static bool prog_scan_ok(struct jpeg *p_jpeg)
+{
+    int i;
+
+    /* DC comes by itself, AC one component at a time */
+    if (p_jpeg->ss ? p_jpeg->scan_comps != 1 || p_jpeg->se > 63
+                     || p_jpeg->se < p_jpeg->ss
+                   : p_jpeg->se != 0)
+        return false;
+    if (p_jpeg->al > 13)
+        return false;
+    for (i = 0; i < p_jpeg->scan_comps; i++)
+        if (p_jpeg->scanheader[i].DC_select >= HUFF_TABLES ||
+            p_jpeg->scanheader[i].AC_select >= HUFF_TABLES)
+            return false;
+
+    if (p_jpeg->scan_comps > 1) /* all of them, in the order of the frame */
+        return p_jpeg->scan_comps == p_jpeg->components;
+    for (i = 0; i < p_jpeg->components; i++)
+        if (p_jpeg->frameheader[i].ID == p_jpeg->scanheader[0].ID)
+        {
+            p_jpeg->comp = i;
+            return true;
+        }
+    return false;
+}
+
+/* Find the scans of a progressive file, from the end of the first scan
+ * header on. Takes the memory for them from *buf. */
+static bool prog_init(struct jpeg *p_jpeg, char **buf, char *buf_end)
+{
+    long coef_size = (long)p_jpeg->x_mbl * p_jpeg->blocks * 64
+                     * sizeof(int16_t);
+
+    if (buf_end - *buf < coef_size)
+        return false;
+    p_jpeg->coef = (int16_t *)*buf;
+    *buf += coef_size;
+    p_jpeg->scans = (struct jpeg *)*buf;
+
+    do
+    {
+        struct jpeg *scan = &p_jpeg->scans[p_jpeg->num_scans];
+        int i;
+
+        if (!prog_scan_ok(p_jpeg))
+            break;
+        /* there is nothing for the others to add to without the DC */
+        if (p_jpeg->num_scans == 0 &&
+            (p_jpeg->ss || p_jpeg->ah || p_jpeg->comp))
+            break;
+        if (buf_end - *buf < (long)sizeof(struct jpeg))
+            return false;
+        *buf += sizeof(struct jpeg);
+
+        /* the tables as they are now, and the reader where it is now */
+        *scan = *p_jpeg;
+        scan->restart = scan->restart_interval;
+        scan->pos = lseek(scan->fd, 0, SEEK_CUR);
+        for (i = 0; i < scan->scan_comps; i++)
+        {
+            /* a scan has either DC or AC, so there is a table to spare */
+            struct derived_tbl *tbl = i < 2 ? &scan->dc_derived_tbls[i]
+                                            : &scan->ac_derived_tbls[0];
+            struct scan_component *sc = &scan->scanheader[i];
+            fix_huff_tbl(scan->ss ? scan->hufftable[sc->AC_select].huffmancodes_ac
+                                  : scan->hufftable[sc->DC_select].huffmancodes_dc,
+                         tbl);
+            scan->tbl[scan->scan_comps == 1 ? scan->comp : i] = tbl;
+        }
+        p_jpeg->num_scans++;
+    } while (process_markers(p_jpeg) >= 0);
+
+    /* From here on the scans do the reading: store_row_jpeg() is not to
+       look for restart markers or the end of the data in this one. */
+    p_jpeg->restart_interval = 0;
+    p_jpeg->buf_left = 1;
+    return p_jpeg->num_scans > 0;
+}
+#endif /* JPEG_PROGRESSIVE */
+
 static struct img_part *store_row_jpeg(void *jpeg_args)
 {
     struct jpeg *p_jpeg = ((void**) jpeg_args)[0];
@@ -1842,6 +2163,10 @@ static struct img_part *store_row_jpeg(void *jpeg_args)
         if (p_jpeg->buf_left < 1 && ++p_jpeg->eof_rows > eof_max)
 #endif
             return NULL;
+#ifdef JPEG_PROGRESSIVE
+        if (p_jpeg->progressive && !prog_decode_row(p_jpeg))
+            return NULL;
+#endif
         p_jpeg->out_ptr = (unsigned char *)p_jpeg->img_buf;
 #ifdef HAVE_LCD_COLOR
         unsigned mcu_width = BIT_N(mcu_hscale);
@@ -1865,6 +2190,26 @@ static struct img_part *store_row_jpeg(void *jpeg_args)
                 struct derived_tbl* dctbl = &p_jpeg->dc_derived_tbls[ti];
                 struct derived_tbl* actbl = &p_jpeg->ac_derived_tbls[ti];
 
+#ifdef JPEG_PROGRESSIVE
+                if (p_jpeg->progressive)
+                {
+                    const int16_t *coef = p_jpeg->coef
+                                          + (x * p_jpeg->blocks + blkn) * 64;
+                    block[0] = MULTIPLY16(coef[0],
+                        p_jpeg->quanttable[!!ci][0]);
+                    MEMSET(block+1, 0, p_jpeg->zero_need[!!ci] * sizeof(int));
+                    for (; k < p_jpeg->k_need[!!ci]; k++)
+                        if (coef[k])
+#ifdef JPEG_IDCT_TRANSPOSE
+                            block[zag[transpose ? k : k + 64]] =
+#else
+                            block[zag[k]] =
+#endif
+                                MULTIPLY16(coef[k],
+                                    p_jpeg->quanttable[!!ci][k]);
+                    goto block_end;
+                }
+#endif
                 /* Section F.2.2.1: decode the DC coefficient difference */
                 huff_decode_dc(p_jpeg, dctbl, s, r);
 
@@ -2166,6 +2511,17 @@ int clip_jpeg_fd(int fd, int flags,
         return status;
     if ((status & (DQT | SOF0)) != (DQT | SOF0))
         return -(status * 16);
+#ifdef JPEG_PROGRESSIVE
+    /* Only the image viewer asks for the size, to try its own progressive
+       decoder when it is refused, which can also zoom and scroll. */
+    if (p_jpeg->progressive && (format & FORMAT_RETURN_SIZE))
+        return -4;
+#ifdef HAVE_ALBUMART
+    /* the scans cannot share an Ogg stream */
+    if (p_jpeg->progressive && (flags & AA_FLAG_VORBIS_BASE64))
+        return -4;
+#endif
+#endif
     if (!(status & DHT)) /* if no Huffman table present: */
         default_huff_tbl(p_jpeg); /* use default */
     fix_headers(p_jpeg); /* derive Huffman and other lookup-tables */
@@ -2312,6 +2668,11 @@ int clip_jpeg_fd(int fd, int flags,
                       : 0);
     }
 
+#ifdef JPEG_PROGRESSIVE
+    if (p_jpeg->progressive && !prog_init(p_jpeg, &buf_start, buf_end))
+        return -1;
+#endif
+
     if (buf_end - buf_start < decode_buf_size)
         return -1;
 
@@ -2322,7 +2683,11 @@ int clip_jpeg_fd(int fd, int flags,
         p_jpeg->block_x[i] *= JPEG_PIX_SZ;
     }
 
-    fix_huff_tables(p_jpeg);
+#ifdef JPEG_PROGRESSIVE
+    /* the scans have theirs; what is here now may be half of a bad one */
+    if (!p_jpeg->progressive)
+#endif
+        fix_huff_tables(p_jpeg);
 
     p_jpeg->img_buf = (jpeg_pix_t *)buf_start;
     buf_start += decode_buf_size;

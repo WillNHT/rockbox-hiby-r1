@@ -139,6 +139,10 @@ It is used for every file in the station, however many subfolders deep the
 file itself sits, and it wins over the ordinary album-art search. Without one
 the normal album-art rules apply.
 
+If a station has a cover but its name is shown in the frame instead, the picture
+itself could not be read. Ordinary and progressive JPEGs both work; files over
+2 MB, CMYK JPEGs, and WebP pictures renamed to `.jpg` do not.
+
 A branch of a station can have a cover of its own. The closest `cover.jpg`
 wins: the one in the file's own folder, else the one in the folder above,
 and so on up to the station folder - never one in a folder below the file.
