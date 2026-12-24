@@ -143,6 +143,8 @@ If a station has a cover but its name is shown in the frame instead, the picture
 itself could not be read. Ordinary and progressive JPEGs both work; files over
 2 MB, CMYK JPEGs, and WebP pictures renamed to `.jpg` do not.
 
+![A cover that could not be read, and the same station with its cover](screenshots/radio-cover-unread.png)
+
 A branch of a station can have a cover of its own. The closest `cover.jpg`
 wins: the one in the file's own folder, else the one in the folder above,
 and so on up to the station folder - never one in a folder below the file.
