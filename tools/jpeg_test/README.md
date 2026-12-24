@@ -10,9 +10,11 @@ make fuzz     # 50000 mutations of each (minutes)
 ```
 
 * `seeds/` - valid files covering 4:4:4, 4:2:2, 4:2:0, greyscale, optimised
-  Huffman tables and restart markers. These must decode.
-* `bad/` - files that once crashed or hung the decoder, plus a progressive
-  file it does not support. These only have to be refused cleanly.
+  Huffman tables, restart markers and progressive scans. These must decode.
+  Each `progressive-X.jpg` is `X.jpg` rewritten by `jpegtran`, which only
+  reorders the coefficients: `api_test` checks that both give the same pixels.
+* `bad/` - files that once crashed or hung the decoder. These only have to be
+  refused cleanly.
 
 Every decode runs twice, as album art (resized into 200x200) and at full size,
 in a buffer exactly as large as promised; the part the scaler would own is

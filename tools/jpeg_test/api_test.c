@@ -70,19 +70,27 @@ int recalc_dimension(struct dim *dst, struct dim *src)
  * how much buffer it was left. */
 static bool saw_dither;
 static unsigned int scaler_len;
+static unsigned long rows_sum;
 
 int resize_on_load(struct bitmap *bm, bool dither, struct dim *src,
                    struct rowset *rset, unsigned char *buf, unsigned int len,
                    const struct custom_format *cformat, int format_index,
                    struct img_part *(*store_part)(void *args), void *args)
 {
-    int row;
+    int row, x;
     (void)bm; (void)rset; (void)buf; (void)cformat; (void)format_index;
     saw_dither = dither;
     scaler_len = len;
+    rows_sum = 0;
     for (row = 0; row < src->height; row++)
-        if (!store_part(args))
+    {
+        struct img_part *part = store_part(args);
+        if (!part)
             return 0;
+        for (x = 0; x < src->width; x++)
+            rows_sum = rows_sum * 31 + (part->buf[x].red << 16 |
+                       part->buf[x].green << 8 | part->buf[x].blue);
+    }
     return 1;
 }
 
@@ -458,6 +466,194 @@ static void test_unseekable_skip(const unsigned char *seed, long len)
     close(p[0]);
 }
 
+/* ---- progressive files -------------------------------------------- */
+
+/* Decode d at full size and shrunk; the pixels of the first go to *px, a
+ * sum over the rows of the second to *small. */
+static int decode_px(const unsigned char *d, long len, fb_data **px,
+                     unsigned long *small)
+{
+    struct bitmap bm;
+    const char *path = spill("px.jpg", d, len, 0);
+    int fd, ret;
+
+    fd = open(path, O_RDONLY);
+    ret = decode_fd(fd, 25, 25, BUF_SIZE,
+                    FORMAT_NATIVE | FORMAT_RESIZE | FORMAT_KEEP_ASPECT,
+                    NULL, NULL, &bm);
+    *small = rows_sum;
+    if (ret > 0)
+        ret = decode_fd(fd, 0, 0, BUF_SIZE, FORMAT_NATIVE, NULL, NULL, &bm);
+    close(fd);
+    *px = malloc(ret > 0 ? ret : 1);
+    if (ret > 0)
+        memcpy(*px, bm.data, ret);
+    return ret;
+}
+
+static bool same_picture(const unsigned char *a, long alen,
+                         const unsigned char *b, long blen)
+{
+    fb_data *pa, *pb;
+    unsigned long sa, sb;
+    int ra = decode_px(a, alen, &pa, &sa), rb = decode_px(b, blen, &pb, &sb);
+    bool same = ra > 0 && ra == rb && sa == sb && !memcmp(pa, pb, ra);
+    free(pa);
+    free(pb);
+    return same;
+}
+
+/* Offset just behind the header of scan number n, or -1. */
+static long find_scan(const unsigned char *d, long len, int n)
+{
+    long i;
+    for (i = 2; i + 4 <= len; i++)
+        if (d[i] == 0xFF && d[i + 1] == 0xDA && n-- == 0)
+            return i + 2 + (d[i + 2] << 8 | d[i + 3]);
+    return -1;
+}
+
+static void test_progressive(void)
+{
+    /* the same coefficients, sent in another order */
+    static const char *const pairs[][2] = {
+        { "seeds/420.jpg", "seeds/progressive-420.jpg" },
+        /* DC and AC split up more than encoders do, with restart markers */
+        { "seeds/422.jpg", "seeds/progressive-422.jpg" },
+        { "seeds/gray.jpg", "seeds/progressive-gray.jpg" },
+    };
+    unsigned char *a, *b, *c;
+    unsigned long small;
+    long alen, blen, clen, i, scan;
+    unsigned n;
+    fb_data *px;
+    struct bitmap bm;
+    const char *path;
+    int ret, need;
+
+    printf("- a progressive file gives the pixels of its baseline twin\n");
+    for (n = 0; n < sizeof pairs / sizeof *pairs; n++)
+    {
+        a = slurp(pairs[n][0], &alen);
+        b = slurp(pairs[n][1], &blen);
+        CHECK(same_picture(a, alen, b, blen), "%s differs", pairs[n][1]);
+        free(a);
+        free(b);
+    }
+
+    a = slurp(pairs[0][0], &alen);
+    b = slurp(pairs[0][1], &blen);
+
+    printf("- its Huffman tables may be any of four\n");
+    c = malloc(blen + alen);
+    memcpy(c, b, blen);
+    for (i = 2; i + 4 <= blen; i++)
+    {
+        int seg = c[i + 2] << 8 | c[i + 3], k;
+        if (c[i] != 0xFF)
+            continue;
+        if (c[i + 1] == 0xC4)
+            for (k = 4; k < seg; )
+            {
+                int j, codes = 0;
+                for (j = 1; j <= 16; j++)
+                    codes += c[i + k + j];
+                c[i + k] += 2;
+                k += 17 + codes;
+            }
+        else if (c[i + 1] == 0xDA)
+            for (k = 0; k < c[i + 4]; k++)
+                c[i + 6 + 2 * k] += 0x22;
+    }
+    CHECK(same_picture(a, alen, c, blen), "tables 2 and 3 differ");
+
+    printf("- a picture that follows it in the same file is left alone\n");
+    memcpy(c, b, blen);
+    memcpy(c + blen, a, alen);
+    CHECK(same_picture(a, alen, c, blen + alen), "the second one got in");
+
+    printf("- cut short it still gives a picture, unless the first scan is\n");
+    clen = find_scan(b, blen, 4);
+    ret = decode_px(b, clen + 20, &px, &small);
+    CHECK(ret > 0, "with four whole scans: %d", ret);
+    free(px);
+    ret = decode_px(b, find_scan(b, blen, 0) + 4, &px, &small);
+    CHECK(ret == -1, "with 4 bytes of the first scan: %d", ret);
+    free(px);
+
+    printf("- a scan that makes no sense ends it, or refuses the file\n");
+    for (n = 0; n < 6; n++)
+    {
+        /* from the end of the header: Ss, Se, Ah and Al; and before them
+         * the component and tables of an AC scan, which has just one */
+        static const struct { int scan, back, val, ok; } bad[] = {
+            { 0, 3, 1, 0 },     /* AC for three components */
+            { 0, 2, 5, 0 },     /* DC with some AC */
+            { 0, 1, 0x0E, 0 },  /* shifted out of 16 bits */
+            { 1, 2, 64, 1 },    /* past the last coefficient */
+            { 1, 4, 0x04, 1 },  /* a fifth table */
+            { 1, 5, 9, 1 },     /* a component there is not */
+        };
+        memcpy(c, b, blen);
+        scan = find_scan(c, blen, bad[n].scan);
+        c[scan - bad[n].back] = bad[n].val;
+        ret = decode_px(c, blen, &px, &small);
+        CHECK((ret > 0) == bad[n].ok, "case %u gave %d", n, ret);
+        free(px);
+    }
+
+    printf("- it has to start with the DC of the first component\n");
+    free(c);
+    c = slurp(pairs[1][1], &clen);
+    c[find_scan(c, clen, 0) - 5] = 2;
+    ret = decode_px(c, clen, &px, &small);
+    CHECK(ret == -1, "starting with another one gave %d", ret);
+    free(px);
+
+    printf("- it is refused without room for its scans\n");
+    path = spill("prog.jpg", b, blen, 0);
+    for (need = 0; need < BUF_SIZE; need += 512)
+    {
+        ret = decode_path(path, need, FORMAT_NATIVE, NULL, NULL, &bm);
+        if (ret > 0)
+            break;
+        CHECK(ret == -1, "%d bytes gave %d", need, ret);
+    }
+    CHECK(need < BUF_SIZE, "no buffer was enough");
+
+    printf("- the size query says no, for the image viewer's own decoder\n");
+    ret = decode_path(path, BUF_SIZE, FORMAT_NATIVE | FORMAT_RETURN_SIZE,
+                      NULL, NULL, &bm);
+    CHECK(ret == -4, "size query gave %d", ret);
+
+    free(a);
+    free(b);
+    free(c);
+}
+
+static void test_gray_sampling(void)
+{
+    /* With one component there is nothing to interleave, so the sampling
+     * factors change nothing; some encoders write 2x2 all the same. */
+    static const char *const files[] = {
+        "seeds/gray.jpg", "seeds/progressive-gray.jpg"
+    };
+    unsigned i;
+
+    printf("- the sampling factors of a grey picture mean nothing\n");
+    for (i = 0; i < 2; i++)
+    {
+        long len, sof;
+        unsigned char *a = slurp(files[i], &len), *b = malloc(len);
+        memcpy(b, a, len);
+        sof = find_marker(b, len, i ? 0xC2 : 0xC0);
+        b[sof + 11] = 0x22;
+        CHECK(same_picture(a, len, b, len), "%s differs at 2x2", files[i]);
+        free(a);
+        free(b);
+    }
+}
+
 int main(void)
 {
     long len;
@@ -476,6 +672,8 @@ int main(void)
     test_default_huffman_tables(seed, len);
     test_refused_headers(seed, len);
     test_unseekable_skip(seed, len);
+    test_progressive();
+    test_gray_sampling();
 
     snprintf((char *)buf, 512, "rm -rf %s", tmpdir);
     if (system((char *)buf))
