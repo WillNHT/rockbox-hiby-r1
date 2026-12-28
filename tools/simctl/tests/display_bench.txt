@@ -1,0 +1,73 @@
+# The display benchmark (Debug > Display benchmark): its menu, the
+# measurements run to the end, then the first of the eye checks and its
+# question. The report is simdisk/display_bench/measure_01.txt;
+# its [scene] sums are what a device build of the same commit has to give.
+sleep 3000
+down 240 500
+sleep 100
+move 260 500
+sleep 100
+move 280 500
+sleep 100
+move 300 500
+sleep 100
+move 320 500
+sleep 100
+move 340 500
+sleep 400
+up
+sleep 1500
+down 240 500
+sleep 100
+move 260 500
+sleep 100
+move 280 500
+sleep 100
+move 300 500
+sleep 100
+move 320 500
+sleep 100
+move 340 500
+sleep 400
+up
+sleep 1500
+dump
+down 240 500
+sleep 100
+move 260 500
+sleep 100
+move 280 500
+sleep 100
+move 300 500
+sleep 100
+move 320 500
+sleep 100
+move 340 500
+sleep 400
+up
+sleep 3000
+dump
+sleep 24000
+down 240 500
+sleep 100
+move 240 480
+sleep 100
+move 240 460
+sleep 400
+up
+sleep 1200
+down 240 500
+sleep 100
+move 260 500
+sleep 100
+move 280 500
+sleep 100
+move 300 500
+sleep 100
+move 320 500
+sleep 100
+move 340 500
+sleep 400
+up
+sleep 7000
+dump

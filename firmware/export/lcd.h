@@ -553,6 +553,23 @@ void lcd_reset_present_stats(void);
  * the thing most likely to be causing it. */
 void lcd_set_doublebuf(bool on);
 bool lcd_doublebuf_enabled(void);
+
+/* One present: the averages above say what a frame costs, a run of these
+ * says which rectangles were presented, when, and by which thread. */
+struct lcd_present_rec
+{
+    uint32_t start_us;              /* CLOCK_MONOTONIC, wraps */
+    uint32_t copy_us, blend_us;     /* blend is the part of copy in layers */
+    uint32_t flip_us;               /* vsync wait + pan ioctl */
+    uint32_t px;                    /* copied, replays included */
+    unsigned int thread;
+    short x, y, w, h;               /* as asked for, clipped */
+};
+/* Record the next `max` presents into buf; NULL stops. */
+void lcd_present_trace(struct lcd_present_rec *buf, int max);
+int  lcd_present_trace_count(void);
+/* The driver's framebuffer device, for apps/display_bench.c to probe. */
+int  lcd_fb_fd(void);
 #endif /* HAVE_LCD_PRESENT_STATS */
 
 /** Port-specific functions. Enable in port config file. **/

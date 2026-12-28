@@ -23,6 +23,9 @@ screenshot.c
 canvas.c
 canvas_glue.c
 #endif
+#ifdef HAVE_LCD_LAYERS
+display_bench.c
+#endif
 language.c
 main.c
 menu.c

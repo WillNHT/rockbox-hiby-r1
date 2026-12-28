@@ -30,6 +30,7 @@
 #include "debug_menu.h"
 #ifdef HAVE_LCD_LAYERS
 #include "lcd-layers.h"
+#include "display_bench.h"
 #endif
 #include "kernel.h"
 #include "action.h"
@@ -2931,33 +2932,6 @@ static bool dbg_display_stats(void)
     return simplelist_show_list(&info);
 }
 
-static bool dbg_display_bench(void)
-{
-    struct lcd_present_stats s;
-    int i;
-
-    splashf(HZ / 2, "Benchmarking...");
-    lcd_reset_present_stats();
-
-    /* present the screen as it stands, repeatedly: this measures the copy
-       and the flip, not any drawing */
-    for (i = 0; i < 60; i++)
-        lcd_update();
-
-    lcd_get_present_stats(&s);
-    if (s.frames == 0)
-        return false;
-
-    splashf(HZ * 5, "%lu frames: copy %lu us, flip %lu us, %lu fps ceiling",
-            s.frames,
-            s.copy_us_total / s.frames,
-            s.present_us_total / s.frames,
-            1000000ul / ((s.copy_us_total + s.present_us_total) / s.frames + 1));
-
-    lcd_reset_present_stats();
-    return false;
-}
-
 static bool dbg_display_reset(void)
 {
     lcd_reset_present_stats();
@@ -3147,9 +3121,11 @@ static const struct {
         { "Screendump", dbg_screendump },
 #endif
         { "Skin Engine RAM usage", dbg_skin_engine },
+#ifdef HAVE_LCD_LAYERS
+        { "Display benchmark", display_bench },
+#endif
 #ifdef HAVE_LCD_PRESENT_STATS
         { "Display stats", dbg_display_stats },
-        { "Display present benchmark", dbg_display_bench },
         { "Reset display stats", dbg_display_reset },
         { "Toggle page flipping", dbg_display_doublebuf },
 #ifdef HAVE_COMPOSITOR

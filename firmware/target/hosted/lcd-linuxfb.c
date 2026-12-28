@@ -35,6 +35,9 @@
 #include "backlight-target.h"
 #include "sysfs.h"
 #include "panic.h"
+#ifdef HAVE_LCD_PRESENT_STATS
+#include "thread.h"
+#endif
 
 #ifdef HAVE_LCD_LAYERS
 /* lcd-layers.c owns lcd_update*() and calls these. */
@@ -103,6 +106,10 @@ static inline void dirty_clear(struct fb_dirty *d)
 #ifdef HAVE_LCD_PRESENT_STATS
 static struct lcd_present_stats stats;
 
+/* The present under way, and where finished ones go (lcd.h). */
+static struct lcd_present_rec rec, *trace;
+static int trace_n, trace_max;
+
 static inline unsigned long now_us(void)
 {
     struct timespec ts;
@@ -130,9 +137,41 @@ static inline void stat_time(unsigned long *total, unsigned long *max,
 static inline void stat_copy(unsigned long t0, unsigned long c0)
 {
     unsigned long cpu = cpu_us() - c0;
-    stat_time(&stats.copy_us_total, &stats.copy_us_max, now_us() - t0);
+    rec.copy_us = now_us() - t0;
+    stat_time(&stats.copy_us_total, &stats.copy_us_max, rec.copy_us);
     if (cpu > stats.copy_cpu_us_max)
         stats.copy_cpu_us_max = cpu;
+}
+
+static inline void rec_start(unsigned long t0, int x, int y, int w, int h)
+{
+    memset(&rec, 0, sizeof(rec));
+    rec.start_us = t0;
+    rec.thread = thread_self();
+    rec.x = x; rec.y = y; rec.w = w; rec.h = h;
+}
+
+static inline void rec_end(void)
+{
+    if (trace && trace_n < trace_max)
+        trace[trace_n++] = rec;
+}
+
+void lcd_present_trace(struct lcd_present_rec *buf, int max)
+{
+    trace = buf;
+    trace_n = 0;
+    trace_max = max;
+}
+
+int lcd_present_trace_count(void)
+{
+    return trace_n;
+}
+
+int lcd_fb_fd(void)
+{
+    return fd;
 }
 
 void lcd_get_present_stats(struct lcd_present_stats *out)
@@ -234,7 +273,8 @@ static void redraw(void)
 #endif
 
 #ifdef HAVE_LCD_PRESENT_STATS
-    stat_time(&stats.present_us_total, &stats.present_us_max, now_us() - t0);
+    rec.flip_us = now_us() - t0;
+    stat_time(&stats.present_us_total, &stats.present_us_max, rec.flip_us);
 #endif
 }
 
@@ -276,10 +316,15 @@ static void copy_to_plane(int plane, const fb_data *src,
     unsigned long t0 = now_us();
 #endif
     lcd_layers_blend(dst, LCD_WIDTH, x, y, width, height);
-    STAT(stat_time(&stats.blend_us_total, &stats.blend_us_max, now_us() - t0));
+#ifdef HAVE_LCD_PRESENT_STATS
+    t0 = now_us() - t0;
+    rec.blend_us += t0;
+    stat_time(&stats.blend_us_total, &stats.blend_us_max, t0);
+#endif
 #endif
 
-    STAT(stats.px_copied += (unsigned long long)width * height);
+    STAT(stats.px_copied += (unsigned long long)width * height;
+         rec.px += width * height);
 }
 
 void lcd_init_device(void)
@@ -417,6 +462,7 @@ void lcd_update(void)
 
 #ifdef HAVE_LCD_PRESENT_STATS
     unsigned long t0 = now_us(), c0 = cpu_us();
+    rec_start(t0, 0, 0, LCD_WIDTH, LCD_HEIGHT);
 #endif
 
     copy_to_plane(fb_plane, FBADDR(0, 0), 0, 0, LCD_WIDTH, LCD_HEIGHT);
@@ -439,7 +485,8 @@ void lcd_update(void)
         lcd_copy_buffer_rect(LCD_FRAMEBUF_ADDR(0, 0) + !fb_plane * FB_PLANE_PIXELS,
                              LCD_FRAMEBUF_ADDR(0, 0) + fb_plane * FB_PLANE_PIXELS,
                              LCD_WIDTH * LCD_HEIGHT, 1);
-        STAT(stats.px_copied += (unsigned long long)LCD_WIDTH * LCD_HEIGHT);
+        STAT(stats.px_copied += (unsigned long long)LCD_WIDTH * LCD_HEIGHT;
+             rec.px += LCD_WIDTH * LCD_HEIGHT);
     }
 
     dirty_clear(&plane_dirty[0]);
@@ -454,6 +501,7 @@ void lcd_update(void)
 #endif
 
     redraw();
+    STAT(rec_end());
 }
 
 void lcd_update_rect(int x, int y, int width, int height)
@@ -475,6 +523,7 @@ void lcd_update_rect(int x, int y, int width, int height)
 
 #ifdef HAVE_LCD_PRESENT_STATS
     unsigned long t0 = now_us(), c0 = cpu_us();
+    rec_start(t0, x, y, width, height);
 #endif
 
 #ifdef FB_DOUBLEBUF
@@ -521,4 +570,5 @@ void lcd_update_rect(int x, int y, int width, int height)
 #endif
 
     redraw();
+    STAT(rec_end());
 }
