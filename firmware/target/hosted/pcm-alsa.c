@@ -137,6 +137,36 @@ static long hiby_mirror_retry;
 static snd_pcm_sframes_t hiby_bt_delay;       /* smoothed bluealsa delay */
 static snd_pcm_sframes_t hiby_mirror_err;     /* smoothed jack - target */
 
+/* The headset's volume. HiBy starts bluealsa with --a2dp-volume: it scales
+ * nothing and asks the headset to turn itself down, and one that does not
+ * plays at full level whatever the player says. So the player scales what
+ * it sends, by the same dB as the jack. 16.16, silent until it is set. */
+static volatile int hiby_bt_gain_l, hiby_bt_gain_r;
+
+void hiby_pcm_set_bt_gain(int left, int right)
+{
+    hiby_bt_gain_l = left;
+    hiby_bt_gain_r = right;
+}
+
+/* What goes to the PCM: for a headset frames[] at its volume, in the second
+ * half of the buffer, as the jack beside it has a volume control and wants
+ * them whole */
+static const sample_t *hiby_pcm_out_frames(void)
+{
+    sample_t *out = frames + period_size * channels;
+    int l = hiby_bt_gain_l, r = hiby_bt_gain_r;
+
+    if (!hiby_pcm_bt_active())
+        return frames;
+    for (snd_pcm_sframes_t i = 0; i < period_size; i++)
+    {
+        out[2*i]     = (int64_t)frames[2*i] * l >> 16;
+        out[2*i + 1] = (int64_t)frames[2*i + 1] * r >> 16;
+    }
+    return out;
+}
+
 static snd_pcm_sframes_t hiby_pcm_mirror_target(void)
 {
     snd_pcm_sframes_t d, t;
@@ -236,8 +266,8 @@ static void hiby_pcm_mirror_write(sample_t *buf, snd_pcm_uframes_t count)
         hiby_pcm_mirror_close();
         return;
     }
-    /* bt_dual_wired: the jack against the headset, the volume being the
-       headset's. The headset has had this period: scaled in place. */
+    /* bt_dual_wired: the jack against the headset, the volume moving both.
+       The headset has had this period: scaled in place. */
     if (global_settings.bt_dual_wired < 100)
         for (snd_pcm_uframes_t i = 0; i < count * channels; i++)
             buf[i] = (int64_t)buf[i] * global_settings.bt_dual_wired / 100;
@@ -398,11 +428,14 @@ static int set_hwparams(snd_pcm_t *handle)
     }
 
     if (frames) free(frames);
-    frames = calloc(1, period_size * channels * sizeof(sample_t));
 #if defined(HIBY_LINUX)
+    /* twice over, for hiby_pcm_out_frames() */
+    frames = calloc(2, period_size * channels * sizeof(sample_t));
     hiby_pcm_poll_interval_us =
         hiby_pcm_calc_poll_interval(real_sample_rate, period_size,
                                     hiby_pcm_bt_active());
+#else
+    frames = calloc(1, period_size * channels * sizeof(sample_t));
 #endif
 
     /* write the parameters to device */
@@ -662,8 +695,13 @@ static void pcm_pump_locked(snd_pcm_t *handle)
         {
             if (copy_frames(false))
             {
+#if defined(HIBY_LINUX)
+                const sample_t *out = hiby_pcm_out_frames();
+#else
+                const sample_t *out = frames;
+#endif
             retry:
-                err = snd_pcm_writei(handle, frames, period_size);
+                err = snd_pcm_writei(handle, out, period_size);
                 if (err == -EPIPE)
                 {
                     logf("mid underrun!");
@@ -1092,7 +1130,11 @@ void pcm_play_dma_start(const void *addr, size_t size)
                 {
                     if (copy_frames(true))
                     {
+#if defined(HIBY_LINUX)
+                        err = snd_pcm_writei(handle, hiby_pcm_out_frames(), period_size);
+#else
                         err = snd_pcm_writei(handle, frames, period_size);
+#endif
                         if (err < 0 && err != period_size && err != -EAGAIN)
                         {
                             logf("Write error: written %i expected %li", err, period_size);

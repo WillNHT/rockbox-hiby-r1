@@ -35,23 +35,16 @@
 #include "pcm-alsa-hiby.h"
 #include "sound.h"
 #include "settings.h"
+#include "fixedpoint.h"
 
 #include "logf.h"
 
-#include <limits.h>
-#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/socket.h>
-#include <sys/time.h>
-#include <sys/un.h>
 #include <unistd.h>
 
 int hiby_has_valid_output(void);
-
-#define HIBY_SYS_SERVER_SOCKET "/var/run/sys_server"
-#define HIBY_ABSVOL_MAX 127
 
 static int hw_init = 0;
 
@@ -60,107 +53,30 @@ static long int vol_r_hw = 255;
 static long int last_ps = -1;
 
 static int muted = -1;
-static int bt_absvol_last_step = -1;
-static char bt_absvol_last_mac[18];
 
-static int hwvolume_to_percent(int volume_cb)
+/* pcm-alsa.c */
+void hiby_pcm_set_bt_gain(int left, int right);
+
+/* The headset's gain (16.16) for a volume: the top of the player's range is
+ * all the headset has, the bottom is off, and in between it moves by the
+ * same dB as the jack */
+static int hiby_bt_gain(int volume_cb)
 {
-    int min_vol = sound_min(SOUND_VOLUME);
-    int max_vol = sound_max(SOUND_VOLUME);
-
-    int span = max_vol - min_vol;
-    if (span <= 0)
+    if (volume_cb <= sound_min(SOUND_VOLUME))
         return 0;
-
-    int i_from_span = volume_cb - min_vol;
-    int pct = (i_from_span * 100 + span / 2) / span;
-
-    return pct;
+    return fp_factor(fp_div(volume_cb - sound_max(SOUND_VOLUME), 10, 16), 16);
 }
 
-static int hiby_volume_to_absvol_step(int volume_cb)
-{
-    int pct = hwvolume_to_percent(volume_cb);
-
-    int step;
-    
-    step = (pct * HIBY_ABSVOL_MAX + 50) / 100;
-    if (step < 0)
-        step = 0;
-    if (step > HIBY_ABSVOL_MAX)
-        step = HIBY_ABSVOL_MAX;
-
-    return step;
-}
-
-static int hiby_sys_server_command(const char *command, char *reply, size_t reply_size)
-{
-    struct sockaddr_un addr;
-    struct timeval tv = { .tv_sec = 0, .tv_usec = 300000 };
-    int fd = -1;
-    int rc = -1;
-    ssize_t n;
-
-    if (reply && reply_size > 0)
-        reply[0] = '\0';
-
-    if (!command || !*command)
-        return -1;
-
-    fd = socket(AF_UNIX, SOCK_STREAM, 0);
-    if (fd < 0)
-        return -1;
-
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
-
-    memset(&addr, 0, sizeof(addr));
-    addr.sun_family = AF_UNIX;
-    snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", HIBY_SYS_SERVER_SOCKET);
-
-    if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0)
-        goto out;
-    if (send(fd, command, strlen(command), 0) < 0)
-        goto out;
-
-    if (reply && reply_size > 1)
-    {
-        n = recv(fd, reply, reply_size - 1, 0);
-        if (n < 0)
-            goto out;
-        reply[n] = '\0';
-    }
-
-    rc = 0;
-
-out:
-    if (fd >= 0)
-        close(fd);
-    return rc;
-}
-
-/* The headset's step against the player's. Was 85 (Bluetooth louder than
- * the jack), which left most headsets short at the top: 1.5 times that,
- * so the top of the player's range reaches the headset's own maximum. */
-#define HIBY_BT_VOL_PCT 127
-
-/* What the player last set the headset to, so the watcher below can tell
- * the player's own change from one the headset made */
-static volatile long hiby_bt_mixer_set = -1;
-
-/* Set every bluealsa A2DP playback volume (0..127) straight through the
- * ALSA mixer: no fork per key press, so it keeps up with the volume keys.
- * The headset's own buttons still move the same control. */
-static bool hiby_bluealsa_set_volume(long step)
+/* The headset itself all the way up, for the gain above to work under:
+ * bluealsa's mixer control is the headset's own volume (AVRCP), where it
+ * takes one. Once per connection, so its buttons can turn it down after. */
+void hiby_bt_mixer_full(void)
 {
     snd_mixer_t *mixer;
     snd_mixer_elem_t *elem;
-    bool set = false;
 
-    if (step > HIBY_ABSVOL_MAX)
-        step = HIBY_ABSVOL_MAX;
     if (snd_mixer_open(&mixer, 0) < 0)
-        return false;
+        return;
     if (snd_mixer_attach(mixer, "bluealsa") == 0
         && snd_mixer_selem_register(mixer, NULL, NULL) == 0
         && snd_mixer_load(mixer) == 0)
@@ -171,129 +87,10 @@ static bool hiby_bluealsa_set_volume(long step)
             if (!snd_mixer_selem_has_playback_volume(elem))
                 continue;
             snd_mixer_selem_get_playback_volume_range(elem, &min, &max);
-            hiby_bt_mixer_set = min + (max - min) * step / HIBY_ABSVOL_MAX;
-            snd_mixer_selem_set_playback_volume_all(elem, hiby_bt_mixer_set);
-            set = true;
+            snd_mixer_selem_set_playback_volume_all(elem, max);
         }
     }
     snd_mixer_close(mixer);
-    return set;
-}
-
-/* The headset's own volume buttons (AVRCP absolute volume) move bluealsa's
- * control. The Bluetooth worker polls these while a headset is connected
- * and hands what it reads back to the player's volume. */
-static snd_mixer_t *bt_watch;
-
-void hiby_bt_mixer_close(void)
-{
-    if (bt_watch)
-        snd_mixer_close(bt_watch);
-    bt_watch = NULL;
-}
-
-int hiby_bt_mixer_fds(struct pollfd *pfd, int max)
-{
-    int n;
-
-    if (!bt_watch)
-    {
-        if (snd_mixer_open(&bt_watch, 0) < 0)
-        {
-            bt_watch = NULL;
-            return 0;
-        }
-        if (snd_mixer_attach(bt_watch, "bluealsa") < 0
-            || snd_mixer_selem_register(bt_watch, NULL, NULL) < 0
-            || snd_mixer_load(bt_watch) < 0)
-        {
-            hiby_bt_mixer_close();
-            return 0;
-        }
-    }
-    n = snd_mixer_poll_descriptors(bt_watch, pfd, max);
-    return n < 0 ? 0 : n;
-}
-
-/* After poll(): the player volume the headset asked for, INT_MIN if none */
-int hiby_bt_mixer_remote_volume(struct pollfd *pfd, int n)
-{
-    snd_mixer_elem_t *elem;
-    unsigned short revents;
-    long v, min, max, step;
-    int pct, min_vol, max_vol, vol;
-
-    if (!bt_watch || snd_mixer_poll_descriptors_revents(bt_watch, pfd, n, &revents) < 0)
-        return INT_MIN;
-    if (revents & (POLLERR | POLLHUP | POLLNVAL))
-    {
-        hiby_bt_mixer_close();  /* bluealsa went: opened again later */
-        return INT_MIN;
-    }
-    if (!(revents & POLLIN) || snd_mixer_handle_events(bt_watch) < 0)
-        return INT_MIN;
-
-    for (elem = snd_mixer_first_elem(bt_watch); elem; elem = snd_mixer_elem_next(elem))
-        if (snd_mixer_selem_has_playback_volume(elem))
-            break;
-    if (!elem)
-        return INT_MIN;
-    snd_mixer_selem_get_playback_volume_range(elem, &min, &max);
-    snd_mixer_selem_get_playback_volume(elem, SND_MIXER_SCHN_FRONT_LEFT, &v);
-    if (max <= min || labs(v - hiby_bt_mixer_set) <= 1)
-        return INT_MIN;
-    hiby_bt_mixer_set = v;
-
-    /* hiby_notify_bt_absvol() backwards */
-    step = (v - min) * HIBY_ABSVOL_MAX / (max - min) * 100 / HIBY_BT_VOL_PCT;
-    if (step > HIBY_ABSVOL_MAX)
-        step = HIBY_ABSVOL_MAX;
-    pct = (step * 100 + HIBY_ABSVOL_MAX / 2) / HIBY_ABSVOL_MAX;
-    min_vol = sound_min(SOUND_VOLUME);
-    max_vol = sound_max(SOUND_VOLUME);
-    vol = min_vol + (max_vol - min_vol) * pct / 100;
-    return vol - (vol - min_vol) % sound_steps(SOUND_VOLUME);
-}
-
-static void hiby_notify_bt_absvol(int volume_cb)
-{
-    const char *mac_u = hiby_pcm_get_bt_mac();
-    char cmd[96];
-    char reply[128];
-    int step;
-
-    if (!mac_u || !mac_u[0])
-    {
-        bt_absvol_last_step = -1;
-        bt_absvol_last_mac[0] = '\0';
-        return;
-    }
-
-    step = hiby_volume_to_absvol_step(volume_cb);
-
-    /* always set: a headset that reconnects comes back at its own level,
-       so "same step as last time" proves nothing */
-    if (hiby_bluealsa_set_volume(step * HIBY_BT_VOL_PCT / 100))
-        return;
-
-    if (step == bt_absvol_last_step && !strcmp(mac_u, bt_absvol_last_mac))
-        return;
-
-    snprintf(cmd, sizeof(cmd), "BT:ABSVOL:%s %d", mac_u, step);
-    if (hiby_sys_server_command(cmd, reply, sizeof(reply)) < 0)
-    {
-        logf("bt absvol send fail: %s", cmd);
-        return;
-    }
-
-    if (!strstr(reply, "OK"))
-    {
-        logf("bt absvol not-ok: %s", reply);
-        return;
-    }
-
-    bt_absvol_last_step = step;
-    snprintf(bt_absvol_last_mac, sizeof(bt_absvol_last_mac), "%s", mac_u);
 }
 
 void audiohw_mute(int mute)
@@ -368,7 +165,6 @@ void audiohw_set_frequency(int fsel)
 {
     (void)fsel;
 }
-void bt_bluealsa_change_volume(int l, int r, char* mac);
 
 void audiohw_set_volume(int vol_l, int vol_r)
 {
@@ -382,18 +178,13 @@ void audiohw_set_volume(int vol_l, int vol_r)
     l = -vol_l/5;
     r = -vol_r/5;
 
+    hiby_pcm_set_bt_gain(hiby_bt_gain(vol_l), hiby_bt_gain(vol_r));
+
     if (!hw_init)
         return;
 
     alsa_controls_set_ints("Left Playback Volume", 1, &l);
     alsa_controls_set_ints("Right Playback Volume", 1, &r);
-
-    int vol_avg = (vol_l + vol_r) / 2;
-    hiby_notify_bt_absvol(vol_avg);
-
-    // It won't work as is, too many system calls will cause lag and audio dropouts
-    //int vol_percents = hwvolume_to_percent(vol_avg);
-    //bt_bluealsa_change_volume(vol_percents, vol_percents, hiby_pcm_get_bt_mac());
 }
 
 void audiohw_set_filter_roll_off(int value)

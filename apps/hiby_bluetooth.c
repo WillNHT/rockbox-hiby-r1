@@ -29,7 +29,6 @@
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <limits.h>
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
@@ -74,7 +73,7 @@
  * it posts a job and redraws from the state the worker publishes.
  *
  * The worker never calls into Rockbox. What has to happen on Rockbox's side
- * (switching the PCM, the headset's keys, its volume) is picked up by the
+ * (switching the PCM, the headset's keys) is picked up by the
  * button tick through bt_pending_event() and done in bt_sync() on whatever
  * thread is reading events, the way a headphone plug is. */
 
@@ -102,9 +101,7 @@ const char *hiby_pcm_get_bt_mac(void);
 bool hiby_pcm_mirror_active(void);
 bool hiby_pcm_bt_lost(void);
 /* hiby/hibylinux_codec.c */
-int hiby_bt_mixer_fds(struct pollfd *pfd, int max);
-int hiby_bt_mixer_remote_volume(struct pollfd *pfd, int n);
-void hiby_bt_mixer_close(void);
+void hiby_bt_mixer_full(void);
 /* hiby/bt-rx-hiby.c */
 void hiby_bt_rx_start(const char *mac);
 void hiby_bt_rx_stop(void);
@@ -178,7 +175,6 @@ static volatile int bt_link_gen;    /* the link changed, or wants routing again 
 static volatile bool bt_linked;
 static volatile bool bt_relink;     /* its PCM went: drop the link, find it again */
 static volatile int bt_input_node = -1;
-static volatile int bt_remote_vol = INT_MIN;
 static volatile bool bt_rx_on;      /* Receive Audio: bluealsa takes a2dp-sink too */
 static volatile bool bt_rx_linked;
 static volatile int bt_rx_gen;      /* the sender changed */
@@ -800,6 +796,9 @@ static void bt_set_link(const char *mac)
     {
         bt_save_last(mac);
         bt_refresh_info(mac);
+#ifndef SIMULATOR
+        hiby_bt_mixer_full();
+#endif
     }
 }
 
@@ -1402,6 +1401,11 @@ static void bt_poll_link(void)
     {
         struct bt_device *d = bt_find(bt.dev, bt.count, bt.link);
         bt_input_node = bt_find_input_node(d ? d->name : "");
+#ifndef SIMULATOR
+        /* AVRCP is up only now: one that was deaf to it at first */
+        if (bt_input_node >= 0)
+            hiby_bt_mixer_full();
+#endif
     }
     if (TIME_BEFORE(now, next_check))
         return;
@@ -1430,7 +1434,7 @@ static void bt_poll_link(void)
 
 static void *bt_worker(void *arg)
 {
-    struct pollfd pfd[5];
+    struct pollfd pfd;
     long next_refresh = 0, next_info = 0;
     FILE *scan = NULL;
     bool scan_rx = false;
@@ -1448,32 +1452,15 @@ static void *bt_worker(void *arg)
     {
         enum bt_job job;
         char mac[18], codec[BT_CODEC_LEN];
-        int n = 1, timeout;
+        int timeout;
         char c;
 
-        pfd[0].fd = bt_wake[0];
-        pfd[0].events = POLLIN;
-#ifndef SIMULATOR
-        if (bt_linked)
-            n += hiby_bt_mixer_fds(pfd + 1, 4);
-        else
-            hiby_bt_mixer_close();
-#endif
+        pfd.fd = bt_wake[0];
+        pfd.events = POLLIN;
         timeout = bt_power == BT_OFF ? -1 : bt.screen || bt_rx_linked ? 1000 : 3000;
-        if (poll(pfd, n, timeout) > 0)
-        {
-            if (pfd[0].revents & POLLIN)
-                while (read(bt_wake[0], &c, 1) == 1)
-                    ;
-#ifndef SIMULATOR
-            if (n > 1)
-            {
-                int vol = hiby_bt_mixer_remote_volume(pfd + 1, n - 1);
-                if (vol != INT_MIN)
-                    bt_remote_vol = vol;
-            }
-#endif
-        }
+        if (poll(&pfd, 1, timeout) > 0)
+            while (read(bt_wake[0], &c, 1) == 1)
+                ;
 
         pthread_mutex_lock(&bt_mtx);
         job = bt.job;
@@ -1817,7 +1804,7 @@ int bt_pending_event(void)
         return SYS_BT_UNPLUGGED;
     if ((bt_linked && bt_link_gen != bt_tried_gen)
         || (routed && bt_input_node != bt_input_attached)
-        || bt_remote_vol != INT_MIN || bt_rx_gen != bt_rx_synced_gen
+        || bt_rx_gen != bt_rx_synced_gen
         || hiby_bt_rx_stalled())
         return SYS_BT_PLUGGED;
     return 0;
@@ -1880,7 +1867,7 @@ static void bt_route(const char *mac)
     }
     bt_input_attached = -2;
     bt_offset_load(mac);
-    /* the headset's own level from the player's */
+    /* the headset and the jack both */
     sound_set_volume(global_status.volume);
     if (playing)
     {
@@ -1932,12 +1919,6 @@ void bt_sync(void)
         else
             button_remove_input_device(BT_REMOTE_INPUT_IDX);
         bt_input_attached = node;
-    }
-    if (bt_remote_vol != INT_MIN)
-    {
-        global_status.volume = bt_remote_vol;
-        bt_remote_vol = INT_MIN;
-        setvol();
     }
     if (bt_rx_gen != bt_rx_synced_gen || hiby_bt_rx_stalled())
     {
