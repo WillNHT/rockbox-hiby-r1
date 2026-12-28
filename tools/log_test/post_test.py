@@ -68,6 +68,7 @@ class GitHub(BaseHTTPRequestHandler):
     good = None         # the key it takes
     refresh = None      # what it says to the key for the next two
     refuse = None       # a status for every issue
+    turn_down = []      # what it has against the next ones
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers["Content-Length"])).decode()
@@ -83,6 +84,11 @@ class GitHub(BaseHTTPRequestHandler):
             answer = GitHub.answers.pop(0)
         elif GitHub.refuse:
             status, answer = GitHub.refuse, '{"message": "Resource not accessible"}\n'
+        elif GitHub.turn_down:
+            status, answer = 422, json.dumps(
+                {"message": "Validation Failed", "errors": [
+                    {"resource": "Issue", "code": "custom", "message": GitHub.turn_down.pop(0)}],
+                 "status": "422"}, indent=2)
         elif key != "Bearer " + str(GitHub.good):
             status, answer = 401, '{"message": "Bad credentials"}\n'
         else:
@@ -165,10 +171,28 @@ check(read(card + "/report.key") == "ghu_KEY2\nghr_NEXT2\n", "that is kept")
 
 # not allowed to
 GitHub.refuse = 403
-check(report("refused") == 1 and waiting() == ["sending.json"], "refused and kept")
+check(report("refused") == 3 and waiting() == ["sending.json"], "refused and kept")
 check("Resource not accessible" in read(work + "/card/rockbox-bt-debug.log"), "the log says why")
 check(os.path.exists(card + "/report.key"), "still signed in")
 GitHub.refuse = None
+
+# said to a key a second old, and not to the same report later
+check(report("the first") == 0 and waiting() == [], "allowed again")
+GitHub.turn_down = ["was submitted too quickly"]
+check(report("too soon") == 3 and waiting() == ["1.json"], "turned down: %s" % waiting())
+check("was submitted too quickly" in read(work + "/card/rockbox-bt-debug.log"), "the log says why")
+check(run("send")[0] == 0 and waiting() == [], "and goes the next time")
+
+# one it never takes is in nobody's way
+GitHub.turn_down = ["no"]
+check(report("bad") == 3 and waiting() == ["1.json"], "turned down")
+GitHub.turn_down = ["no"]
+GitHub.got.clear()
+check(report("good") == 3 and waiting() == ["1.json"], "one of the two: %s" % waiting())
+check([json.loads(g[2])["title"] for g in GitHub.got] == ["v0.0.0-test: bad", "v0.0.0-test: good"],
+      "each tried once")
+check('"v0.0.0-test: bad"' in read(card + "/reports/1.json"), "the good one went")
+check(run("send")[0] == 0 and waiting() == [], "none left on the card")
 
 # somebody else says they are GitHub, then nobody does
 shutil.copy(work + "/somebody.pem", card + "/lib/cacert.pem")
@@ -182,10 +206,10 @@ curl_to(server.server_port)
 GitHub.good, GitHub.refresh = None, (200, "error=bad_refresh_token&error_description=The+refresh")
 check(report("revoked") == 1, "signed out")
 check(not os.path.exists(card + "/report.key"), "the key is gone")
-check(waiting() == ["1.json", "2.json", "3.json", "sending.json"], "the reports are not: %s" % waiting())
+check(waiting() == ["1.json", "2.json", "sending.json"], "the reports are not: %s" % waiting())
 check(sign_in(keys(3))[0] == 0, "signed in again")
 GitHub.good = "ghu_KEY3"
-check(report("last") == 0 and len(GitHub.got) == 5 and waiting() == [], "and all sent")
+check(report("last") == 0 and len(GitHub.got) == 4 and waiting() == [], "and all sent")
 
 # nobody else gets to see a key
 everything = read(work + "/commands") + read(work + "/card/rockbox-bt-debug.log")

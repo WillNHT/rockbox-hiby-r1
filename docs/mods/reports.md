@@ -45,13 +45,15 @@ and from then on without a code.
 
 Nothing is sent unless you ask. With no network the report waits in `.rockbox/reports`
 (up to five; the oldest makes room) and goes out the next time Wi-Fi joins a network. On a
-player that has not signed in yet it waits for the next **Send Report**.
+player that has not signed in yet it waits for the next **Send Report**. GitHub can turn a
+report down right after the sign-in and take it a little later, so the player tries for a
+minute or so. What GitHub said is in `rockbox-bt-debug.log`, after `report:`.
 
 ### What is in it
 
 **Anyone can read a report.** Before it is written, the player blots out:
 
-* Wi-Fi passwords, and its own GitHub key
+* Wi-Fi passwords, its own GitHub key, and the cookies GitHub sends
 * network names, yours and the neighbours'
 * the names of Bluetooth devices
 * hardware addresses, all but the last two pairs
