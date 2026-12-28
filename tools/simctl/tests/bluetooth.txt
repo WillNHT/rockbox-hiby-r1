@@ -1,197 +1,171 @@
 # The Bluetooth screen against the simulator's made up devices
-# (apps/hiby_bluetooth.c, SIMULATOR): main menu down to Bluetooth, the
-# screen, the connected headset's page, back, and a tap on the other
-# paired headset, then Receive Audio on. Shots: the screen, the page, the
-# screen after the switch, the screen receiving.
+# (apps/hiby_bluetooth.c, SIMULATOR), whose lists have a stranger's events
+# in them as a real one's do. Shots: the screen; the devices page, with
+# three paired and two other devices and no stranger; Calibrate Dual
+# Output, two steps earlier, then two later than it was; the screen with
+# the new offset.
 sleep 3000
-# Bluetooth is the seventh main menu entry
 down 240 500
-sleep 100
-move 240 480
-sleep 100
-move 240 460
-sleep 300
-up
-sleep 1200
-down 240 500
-sleep 100
-move 240 480
-sleep 100
-move 240 460
-sleep 300
-up
-sleep 1200
-down 240 500
-sleep 100
-move 240 480
-sleep 100
-move 240 460
-sleep 300
-up
-sleep 1200
-down 240 500
-sleep 100
-move 240 480
-sleep 100
-move 240 460
-sleep 300
-up
-sleep 1200
-down 240 500
-sleep 100
-move 240 480
-sleep 100
-move 240 460
-sleep 300
-up
-sleep 1200
-down 240 500
-sleep 100
-move 240 480
-sleep 100
-move 240 460
-sleep 300
-up
-sleep 1200
-down 240 500
-sleep 100
+sleep 60
 move 260 500
-sleep 100
+sleep 60
 move 280 500
-sleep 100
+sleep 60
 move 300 500
-sleep 100
+sleep 60
 move 320 500
-sleep 100
+sleep 60
 move 340 500
-sleep 100
-sleep 300
+sleep 250
 up
-sleep 1500
-sleep 2500
+sleep 700
+sleep 2000
 dump
-# Sony WH-1000XM4, connected: its page (past Receive Audio)
+# Devices
 down 240 500
-sleep 100
+sleep 60
 move 240 480
-sleep 100
+sleep 60
 move 240 460
-sleep 300
+sleep 250
 up
-sleep 1200
+sleep 700
 down 240 500
-sleep 100
+sleep 60
 move 240 480
-sleep 100
+sleep 60
 move 240 460
-sleep 300
+sleep 250
 up
-sleep 1200
+sleep 700
 down 240 500
-sleep 100
-move 240 480
-sleep 100
-move 240 460
-sleep 300
-up
-sleep 1200
-down 240 500
-sleep 100
-move 240 480
-sleep 100
-move 240 460
-sleep 300
-up
-sleep 1200
-down 240 500
-sleep 100
+sleep 60
 move 260 500
-sleep 100
+sleep 60
 move 280 500
-sleep 100
+sleep 60
 move 300 500
-sleep 100
+sleep 60
 move 320 500
-sleep 100
+sleep 60
 move 340 500
-sleep 100
-sleep 300
+sleep 250
 up
-sleep 1500
-sleep 1500
+sleep 700
+sleep 3000
 dump
 down 240 500
-sleep 100
+sleep 60
 move 220 500
-sleep 100
+sleep 60
 move 200 500
-sleep 100
+sleep 60
 move 180 500
-sleep 100
+sleep 60
 move 160 500
-sleep 100
+sleep 60
 move 140 500
-sleep 100
-sleep 300
+sleep 250
 up
-sleep 1500
-# Galaxy Buds2 Pro: connect
+sleep 700
+sleep 500
+# Calibrate Dual Output
 down 240 500
-sleep 100
-move 240 520
-sleep 100
-move 240 540
-sleep 300
+sleep 60
+move 240 480
+sleep 60
+move 240 460
+sleep 250
 up
-sleep 1200
+sleep 700
 down 240 500
-sleep 100
+sleep 60
+move 240 480
+sleep 60
+move 240 460
+sleep 250
+up
+sleep 700
+down 240 500
+sleep 60
 move 260 500
-sleep 100
+sleep 60
 move 280 500
-sleep 100
+sleep 60
 move 300 500
-sleep 100
+sleep 60
 move 320 500
-sleep 100
+sleep 60
 move 340 500
-sleep 100
-sleep 300
+sleep 250
 up
+sleep 700
 sleep 1500
-sleep 4000
+down 240 500
+sleep 60
+move 240 480
+sleep 60
+move 240 460
+sleep 250
+up
+sleep 700
+down 240 500
+sleep 60
+move 240 480
+sleep 60
+move 240 460
+sleep 250
+up
+sleep 700
+sleep 300
 dump
-# up past Paired Devices to Receive Audio: on, with its duck row
 down 240 500
-sleep 100
+sleep 60
 move 240 520
-sleep 100
+sleep 60
 move 240 540
-sleep 300
+sleep 250
 up
-sleep 1200
+sleep 700
 down 240 500
-sleep 100
+sleep 60
 move 240 520
-sleep 100
+sleep 60
 move 240 540
-sleep 300
+sleep 250
 up
-sleep 1200
+sleep 700
 down 240 500
-sleep 100
+sleep 60
+move 240 520
+sleep 60
+move 240 540
+sleep 250
+up
+sleep 700
+down 240 500
+sleep 60
+move 240 520
+sleep 60
+move 240 540
+sleep 250
+up
+sleep 700
+sleep 300
+dump
+down 240 500
+sleep 60
 move 260 500
-sleep 100
+sleep 60
 move 280 500
-sleep 100
+sleep 60
 move 300 500
-sleep 100
+sleep 60
 move 320 500
-sleep 100
+sleep 60
 move 340 500
-sleep 100
-sleep 300
+sleep 250
 up
-sleep 1500
-sleep 3000
+sleep 700
+sleep 3500
 dump

@@ -262,6 +262,13 @@ static FILE *bt_popen(const char *cmd)
     else if (strstr(cmd, "paired-devices") || strstr(cmd, "devices"))
     {
         bool paired_only = strstr(cmd, "aired") != NULL;
+        /* what goes on in the air meanwhile comes out as well, as
+           bluetoothctl 5.54 colours it */
+        n = snprintf(sim_out, sizeof(sim_out),
+                     "[\001\033[0;93m\002CHG\001\033[0m\002] Device 5C:F3:70:9A:BC:DE"
+                     " UUIDs: 0000fe9f-0000-1000-8000-00805f9b34fb\n"
+                     "[\001\033[0;92m\002NEW\001\033[0m\002] Device 6E:11:22:33:44:55"
+                     " 6E-11-22-33-44-55\n");
         for (i = 0; i < sizeof(sim_dev)/sizeof(sim_dev[0]); i++)
             if (sim_dev[i].paired || !paired_only)
                 n += snprintf(sim_out + n, sizeof(sim_out) - n, "Device %s %s\n",
@@ -662,12 +669,12 @@ static int bt_parse_devices(const char *cmd, struct bt_device *devs, int count,
         char *p = strstr(line, "Device ");
         struct bt_device *d;
 
-        char *name;
+        char *name, *tag = strchr(line, ']');
 
-        /* "[CHG] Device <mac> RSSI: ..." and the like are events; a [NEW]
-           one in the paired list made a stranger paired, and trusted */
-        if (!p || strstr(line, "[CHG]") || strstr(line, "[DEL]") || strstr(line, "[NEW]")
-            || strlen(p) < 7 + 17 || p[7 + 2] != ':')
+        /* "[CHG] Device <mac> RSSI: ..." and the like are events; one in
+           the paired list made a stranger paired, and trusted. The tag has
+           colour codes inside, so only its bracket is looked for */
+        if (!p || (tag && tag < p) || strlen(p) < 7 + 17 || p[7 + 2] != ':')
             continue;
         p += 7;
         name = p[17] ? p + 18 : p + 17;
@@ -708,10 +715,10 @@ static void bt_refresh_devices(void)
     int count, ntrust = 0;
 
     memset(devs, 0, sizeof(devs));  /* compared whole, padding too */
-    count = bt_parse_devices("out=$(bluetoothctl paired-devices 2>&1); case \"$out\" in "
-                             "*nvalid*) bluetoothctl devices Paired 2>/dev/null;; "
-                             "*) echo \"$out\";; esac", devs, 0, true);
-    count = bt_parse_devices("bluetoothctl devices 2>/dev/null", devs, count, false);
+    count = bt_parse_devices("exec bluetoothctl paired-devices 2>&1", devs, 0, true);
+    if (!count)
+        count = bt_parse_devices("exec bluetoothctl devices Paired 2>&1", devs, 0, true);
+    count = bt_parse_devices("exec bluetoothctl devices 2>/dev/null", devs, count, false);
     qsort(devs, count, sizeof(devs[0]), bt_device_cmp);
 
     pthread_mutex_lock(&bt_mtx);
@@ -1350,6 +1357,11 @@ static void bt_power_on(void)
     if (bt_rx_on)
         bt_restart_bluealsa(true);
     bt_reconnect();
+    /* strangers a build before this one trusted by mistake (see
+       bt_parse_devices()): bluetoothd keeps those, and lists them for ever */
+    bt_cmd("{ for m in $(bluetoothctl devices | sed -n 's/^Device \\([0-9A-F:]*\\) .*/\\1/p'); do "
+           "bluetoothctl info $m | grep -q 'Paired: no' && bluetoothctl remove $m; "
+           "done; } </dev/null >/dev/null 2>&1", NULL);
 }
 
 static void bt_power_off(void)
@@ -1578,8 +1590,12 @@ static void *bt_worker(void *arg)
                        "hciconfig hci0 class 2>&1", NULL);
             }
 #endif
-            fputs(scan_rx ? "agent NoInputNoOutput\ndefault-agent\npairable on\n"
-                            "discoverable on\nscan on\n" : "scan on\n", scan);
+            if (scan_rx)
+                fputs("agent NoInputNoOutput\ndefault-agent\npairable on\n"
+                      "discoverable on\n", scan);
+            /* audio goes over classic Bluetooth: searching low energy too
+               lists every beacon, watch and light bulb around */
+            fputs("menu scan\ntransport bredr\nback\nscan on\n", scan);
             fflush(scan);
             bt.scan_since = current_tick;
         }

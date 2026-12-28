@@ -9,7 +9,7 @@ Everything is under **Settings → Bluetooth**, laid out like a phone's (Setting
 *   **Bluetooth: On / Off** - select to switch. Turning it on reconnects the last headset that played.
 *   **Devices** - a page of its own, with what is connected after the name. On it:
 *   **Paired Devices** - select one to connect. What a device is doing comes before its name, so a long name cannot push it off the row: `Pairing...`, `Connecting...`, `Connected 80%:` when the headset reports its battery. Select a connected one, or long-press any paired device, for its page.
-*   **Other Devices** - found while the screen is open (`Searching...`). Select one to pair and connect; the search pauses while it does. A device that shows a code asks you to confirm it; one that wants a PIN gets `0000`.
+*   **Other Devices** - found while the screen is open (`Searching...`). Select one to pair and connect; the search pauses while it does. A device that shows a code asks you to confirm it; one that wants a PIN gets `0000`. Only classic Bluetooth is searched, which is what audio uses: beacons, watches and the like are not listed.
 *   **Forget All Devices** - at the bottom of the Devices page.
 *   **Wired Sync Offset**, **Wired Level**, and **Music Ducking** while receiving - on the main page.
 
