@@ -27,66 +27,63 @@ start finds it and puts it in the log. A reset loses it.
 * **the player was reset or lost power** - a freeze ended with the power button, an empty
   battery, or the kernel crashing.
 
-Nothing is written while a computer has the card over USB. What is typed on the keyboard
-is not logged.
+Nothing is written while a computer has the card over USB. Of what is typed on the keyboard,
+only the line for a report is logged.
 
 ## Send Report
 
 Settings > Wi-Fi > **Send Report** asks what went wrong, one line, and packs the end of
-those logs with the kernel's log, the running processes and `config.cfg`. Nothing is sent
-unless you ask. With no network the report waits in `.rockbox/reports` (up to five; the
-oldest makes room) and goes out the next time Wi-Fi joins a network.
+those logs with the kernel's log, the running processes and `config.cfg`. It opens an
+issue in [this repo](https://github.com/WillNHT/rockbox-hiby-r1/issues), in your name.
+You need a GitHub account and nothing else.
 
-Before it is written, the player blots out:
+The first time, the player shows a code. Open `github.com/login/device` on a phone or a
+computer, sign in, type the code and allow it. The report goes out a few seconds later,
+and from then on without a code.
 
-* Wi-Fi passwords, and anything that looks like a GitHub token
+![The notice, the code and the report sent](screenshots/send-report.png)
+
+Nothing is sent unless you ask. With no network the report waits in `.rockbox/reports`
+(up to five; the oldest makes room) and goes out the next time Wi-Fi joins a network. On a
+player that has not signed in yet it waits for the next **Send Report**.
+
+### What is in it
+
+**Anyone can read a report.** Before it is written, the player blots out:
+
+* Wi-Fi passwords, and its own GitHub key
 * network names, yours and the neighbours'
+* the names of Bluetooth devices
 * hardware addresses, all but the last two pairs
 * IPv6 addresses
 
-It keeps what is needed to find a bug: the paths of the tracks played, the names of
-Bluetooth devices, local addresses such as `192.168.1.20`, and what you typed. So send
-reports to a **private** repo. The log files on the card are not blotted: do not paste
-them into a public issue.
+It keeps what is needed to find a bug: the paths of the tracks played, the settings, local
+addresses such as `192.168.1.20`, and what you typed. The log files on the card are not
+blotted: do not paste them into an issue.
 
-### To GitHub
+### The key
 
-1. Make a private repo for them, such as `r1-reports`.
-2. In GitHub, Settings > Developer settings > Fine-grained tokens, make a token:
-   *Only select repositories* with that one repo, *Issues: Read and write*, nothing else,
-   and an expiry date.
-3. Put this in `/.rockbox/report.conf` on the card:
+Signing in gives the player a key of its own, in `/.rockbox/report.key`, in plain text like
+the Wi-Fi passwords. Whoever has the card can open and edit issues in this repo as you, and
+nothing more: no code, no other repo. It is renewed as it is used, and lapses after six
+months without a report; then there is a code again.
 
-   ```
-   url = "https://api.github.com/repos/<you>/r1-reports/issues"
-   header = "Authorization: Bearer github_pat_..."
-   ```
+To sign a player out, revoke *Rockbox R1 reports* in GitHub under Settings > Applications >
+Authorized GitHub Apps, which works for a lost card too, or delete `report.key`.
 
-Each report opens an issue there.
+The player only talks to a server whose certificate it has checked, and the key is never in
+a log, a report or a command line.
 
-The token is in plain text on the card, like the Wi-Fi passwords. Whoever has the card can
-read the reports in that repo and add or edit them, and nothing more: that is why it must
-be a repo of its own and never one with code in it. If the card is lost, delete the token.
-The player only sends it over HTTPS to a server whose certificate it has checked, and it
-is never in a log or a report.
+### Setting it up in a fork
 
-### To a laptop
+Players sign in to a GitHub App, which has no server and no secret in the firmware:
 
-On a laptop on the same network, with
-[`receive.py`](https://github.com/WillNHT/rockbox-hiby-r1/blob/master/tools/r1_report/receive.py):
-
-```sh
-python3 receive.py        # saves report-<time>.md where it runs
-```
-
-and one line in `report.conf`, with the laptop's address:
-
-```
-url = "http://192.168.1.20:8000/"
-```
-
-The laptop's firewall has to let port 8000 in, and a guest network that keeps its devices
-apart will not work. It goes unencrypted, so use a network you trust.
+1. Register one ([this link](https://github.com/settings/apps/new?name=Rockbox%20R1%20reports&url=https%3A%2F%2Fgithub.com%2FWillNHT%2Frockbox-hiby-r1&public=true&webhook_active=false&issues=write)
+   fills in the form): repository permission *Issues: Read and write*, no webhook,
+   **Enable Device Flow** ticked, *Any account*. It needs no private key.
+2. Install it on the one repo reports go to.
+3. Put its client ID in `REPORT_APP` and the repo in `REPORT_REPO`, in
+   `apps/hiby_report.c`. The client ID is public.
 
 ## Reading a crash
 

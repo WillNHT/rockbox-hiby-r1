@@ -194,7 +194,20 @@ static void test_mask(void)
     masked("bt: link AC:DE:48:00:11:22", "bt: link xx:xx:xx:xx:11:22");
     masked("AC:DE:48:00:11:22", "xx:xx:xx:xx:11:22");
     masked("/org/bluez/hci0/dev_AC_DE_48_00_11_22/x", "/org/bluez/hci0/dev_xx_xx_xx_xx_11_22/x");
-    masked("Device AC:DE:48:00:11:22 AC-DE-48-00-11-22", "Device xx:xx:xx:xx:11:22 xx-xx-xx-xx-11-22");
+    masked("Device AC:DE:48:00:11:22 AC-DE-48-00-11-22", "Device xx:xx:xx:xx:11:22 *****************");
+    masked("[ [0;92mNEW [0m] Device AC:DE:48:00:11:22 Anna's Buds ",
+           "[ [0;92mNEW [0m] Device xx:xx:xx:xx:11:22 *********** ");
+    masked("[CHG] Device AC:DE:48:00:11:22 Name: Anna's Buds", "[CHG] Device xx:xx:xx:xx:11:22 Name: ***********");
+    masked("[CHG] Device AC:DE:48:00:11:22 Connected: yes", "[CHG] Device xx:xx:xx:xx:11:22 Connected: yes");
+    masked("Device AC:DE:48:00:11:22 not available", "Device xx:xx:xx:xx:11:22 not available");
+    masked("12-28 14:03:05 123.4    Name: Anna's Buds", "12-28 14:03:05 123.4    Name: ***********");
+    masked("\tAlias: Anna's Buds\n\tPaired: yes", "\tAlias: ***********\n\tPaired: yes");
+    masked("pair:  [0;94m[Anna's Buds] [0m# pair", "pair:  [0;94m[***********] [0m# pair");
+    masked("[bluetooth]# connect", "[bluetooth]# connect");
+    masked("input: Anna's Buds (AVRCP) as /devices/virtual/input/input5",
+           "input: *********** (AVRCP) as /devices/virtual/input/input5");
+    masked("input: gpio-keys as /devices/platform/input0", "input: gpio-keys as /devices/platform/input0");
+    masked("play: /Music/Say My Name: Live.flac", "play: /Music/Say My Name: Live.flac");
     masked("/2026-12-28-14-03-05.jpg", "/2026-12-28-14-03-05.jpg");
     masked("UUIDs: 0000fe9f-0000-1000-8000-00805f9b34fb", "UUIDs: 0000fe9f-0000-1000-8000-00805f9b34fb");
     masked("wifi 9: a4:91:b1:00:aa:bb\t2412\t-40\t[WPA2-PSK-CCMP][ESS]\tThe Neighbours",
@@ -214,7 +227,7 @@ static void test_mask(void)
     masked("inet6 addr: 2001:db8::a691:b1ff:fe00:aabb/64 Scope:Global",
            "inet6 addr: ******************************** Scope:Global");
     masked("inet addr:192.168.1.20  Mask:255.255.255.0", "inet addr:192.168.1.20  Mask:255.255.255.0");
-    masked("token github_pat_11ABC_def here", "token github_pat_********* here");
+    masked("token ghu_11ABCdef here", "token ghu_******** here");
     masked("12-28 14:03:05 123.4 play: FLAC 44100 Hz", "12-28 14:03:05 123.4 play: FLAC 44100 Hz");
     masked("```\nnot out of its block", "'''\nnot out of its block");
 }
@@ -230,9 +243,13 @@ static void test_report(void)
     FILE *fp = fopen(LOG, "a");
     for (int i = 0; i < 3000; i++)
         fprintf(fp, "line %d on Home Sweet \"quoted\" back\\slash \x01 \xff \xe1\xbb\x9d @claude\n", i);
+    fprintf(fp, "[NEW] Device AC:DE:48:00:11:22 Anna's Buds\n");
     fclose(fp);
-    check(!hiby_report_has_address(), "nowhere to send it yet");
-    check(!hiby_report_send(), "so it is not sent");
+    fp = fopen("card/.rockbox/crash.log", "a");
+    fprintf(fp, "splash: Anna's Buds\n");
+    fclose(fp);
+    check(!hiby_report_signed_in(), "not signed in");
+    check(!hiby_report_send(), "so nothing is sent");
     for (int i = 0; i < REPORT_SLOTS + 2; i++)
     {
         snprintf(path, sizeof(path), "crash %d, \"Home Sweet\" @home", i);
@@ -242,6 +259,7 @@ static void test_report(void)
     check(!strncmp(s, "{\"title\":\"v0.0.0-test: crash 2, \\\"0000000000\\\" (at)home\"", 40),
           "the oldest make room");
     check(!strstr(s, "Home Sweet") && !strstr(s, "hunter2"), "no names or passwords");
+    check(!strstr(s, "Anna"), "nor a headset's, wherever it was before it was known");
     check(!strchr(s, '@'), "nobody is pinged");
     check(strstr(s, "crashed, see crash.log") != NULL, "says how the last session ended");
     check(strstr(s, "=== crash: signal 11") != NULL, "has the crash");
@@ -251,7 +269,7 @@ static void test_report(void)
 }
 
 /* what post_test.py runs, on the card it has set up */
-static int post(const char *note)
+static int post_report(const char *note)
 {
     debuglog_init("card");
     if (!hiby_report_save(note))
@@ -259,10 +277,26 @@ static int post(const char *note)
     return hiby_report_send() ? 0 : 1;
 }
 
+static int sign_in(void)
+{
+    char code[16];
+    int key = 0;
+
+    debuglog_init("card");
+    if (!hiby_report_ask_code(code, sizeof(code)))
+        return 2;
+    puts(code);
+    for (int i = 0; i < 10 && !key; i++)
+        key = hiby_report_ask_key();
+    return key > 0 ? 0 : 1;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc > 2)
+        return post_report(argv[2]);
     if (argc > 1)
-        return post(argv[1]);
+        return sign_in();
     test_sessions();
     test_log();
     test_mask();

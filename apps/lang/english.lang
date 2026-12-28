@@ -21575,6 +21575,48 @@
   </voice>
 </phrase>
 <phrase>
+  id: LANG_REPORT_PUBLIC
+  desc: Hiby Wi-Fi: Send Report, before anything is asked
+  user: core
+  <source>
+    *: "Anyone can read it on GitHub"
+  </source>
+  <dest>
+    *: "Anyone can read it on GitHub"
+  </dest>
+  <voice>
+    *: "Anyone can read it on GitHub"
+  </voice>
+</phrase>
+<phrase>
+  id: LANG_REPORT_MASKED
+  desc: Hiby Wi-Fi: Send Report, before anything is asked
+  user: core
+  <source>
+    *: "Passwords are masked"
+  </source>
+  <dest>
+    *: "Passwords are masked"
+  </dest>
+  <voice>
+    *: "Passwords are masked"
+  </voice>
+</phrase>
+<phrase>
+  id: LANG_REPORT_SHOWN
+  desc: Hiby Wi-Fi: Send Report, before anything is asked
+  user: core
+  <source>
+    *: "Track names are not"
+  </source>
+  <dest>
+    *: "Track names are not"
+  </dest>
+  <voice>
+    *: "Track names are not"
+  </voice>
+</phrase>
+<phrase>
   id: LANG_REPORT_NOTE
   desc: Hiby Wi-Fi: Send Report, before the keyboard opens
   user: core
@@ -21586,6 +21628,20 @@
   </dest>
   <voice>
     *: "What went wrong?"
+  </voice>
+</phrase>
+<phrase>
+  id: LANG_REPORT_CODE
+  desc: Hiby Wi-Fi: Send Report, the first time; a code follows
+  user: core
+  <source>
+    *: "On your phone, open github.com/login/device and enter"
+  </source>
+  <dest>
+    *: "On your phone, open github.com/login/device and enter"
+  </dest>
+  <voice>
+    *: "On your phone, open github.com/login/device and enter"
   </voice>
 </phrase>
 <phrase>
@@ -21604,7 +21660,7 @@
 </phrase>
 <phrase>
   id: LANG_REPORT_SAVED
-  desc: Hiby Wi-Fi: Send Report, with no network or nowhere to send it yet
+  desc: Hiby Wi-Fi: Send Report, with no network or not signed in
   user: core
   <source>
     *: "Report saved on the card, not sent yet"

@@ -538,8 +538,6 @@ static void wifi_line(const char *cmd, char *out, size_t len)
                     "0123456789.-_:/%~+=?&")] = '\0';
 }
 
-enum { REPORT_IDLE, REPORT_WANTED, REPORT_SENT, REPORT_FAILED };
-
 /* What wifi_update() came back with, said once the menu has drawn itself
  * again: said straight away, it sat on what the wait left behind. */
 static int wifi_msg;
@@ -607,14 +605,27 @@ static void wifi_update(void)
     system_reboot();
 }
 
-/* What went wrong, in the user's words, and the logs with it. The worker
- * sends it: here, waiting for the network would stop the music. */
-static volatile int report_state;
+/* Send Report. Asking GitHub here would stop the music, so the worker does. */
+static volatile enum
+{
+    REPORT_IDLE, REPORT_SENT, REPORT_FAILED,
+    REPORT_WANTED,  /* send what waits on the card */
+    REPORT_SIGN_IN, /* get a code */
+    REPORT_CODE     /* report_code is up: has it been typed in? */
+} report_state;
+static char report_code[16];
 
 static void wifi_report(void)
 {
+    const char *lines[] = { ID2P(LANG_REPORT), ID2P(LANG_REPORT_PUBLIC),
+                            ID2P(LANG_REPORT_MASKED), ID2P(LANG_REPORT_SHOWN) };
+    const struct text_message message = { lines, 4 };
     char note[100] = "";
+    bool signing_in, shown = false;
+    long end;
 
+    if (gui_syncyesno_run(&message, NULL, NULL) != YESNO_YES)
+        return;
     splash(HZ, ID2P(LANG_REPORT_NOTE));
     if (kbd_input(note, sizeof(note), NULL) < 0)
         return;
@@ -625,13 +636,38 @@ static void wifi_report(void)
         return;
     }
     wifi_msg = LANG_REPORT_SAVED;
-    if (wifi_state != 2 || !hiby_report_has_address())
+    if (wifi_state != 2)
         return;
-    report_state = REPORT_WANTED;
-    for (int i = 0; i < 60 && report_state == REPORT_WANTED; i++)
-        sleep(HZ/2);
+
+    signing_in = !hiby_report_signed_in();
+    report_state = signing_in ? REPORT_SIGN_IN : REPORT_WANTED;
+    end = current_tick + 60*HZ;
+    while (report_state != REPORT_SENT && TIME_BEFORE(current_tick, end))
+    {
+        if (report_state == REPORT_FAILED)
+        {
+            if (signing_in || hiby_report_signed_in())
+                break;
+            /* GitHub no longer takes the key it had */
+            signing_in = true;
+            report_state = REPORT_SIGN_IN;
+        }
+        if (report_state == REPORT_CODE && !shown)
+        {
+            shown = true;
+            end = current_tick + 15*60*HZ; /* as long as the code is good */
+            /* the keyboard is still there, with a Cancel that does nothing */
+            lcd_clear_display();
+            lcd_update();
+            splashf(0, "%s\n%s", str(LANG_REPORT_CODE), report_code);
+        }
+        if (action_userabort(HZ/2))
+            break;
+    }
     if (report_state == REPORT_SENT)
         wifi_msg = LANG_REPORT_SENT;
+    else if (report_state >= REPORT_SIGN_IN)
+        report_state = REPORT_IDLE;
 }
 
 static int wifi_ok_cancel(int action, struct gui_synclist *lists)
@@ -646,6 +682,25 @@ static int wifi_ok_cancel(int action, struct gui_synclist *lists)
         return ACTION_REDRAW;
     }
     return action;
+}
+
+/* The worker's part, once a turn. The user may have left meanwhile. */
+static void wifi_report_step(void)
+{
+    if (report_state == REPORT_SIGN_IN)
+    {
+        bool ok = hiby_report_ask_code(report_code, sizeof(report_code));
+        if (report_state == REPORT_SIGN_IN)
+            report_state = ok ? REPORT_CODE : REPORT_FAILED;
+    }
+    else if (report_state == REPORT_CODE)
+    {
+        int key = hiby_report_ask_key();
+        if (key && report_state == REPORT_CODE)
+            report_state = key > 0 ? REPORT_WANTED : REPORT_FAILED;
+    }
+    if (report_state == REPORT_WANTED)
+        report_state = hiby_report_send() ? REPORT_SENT : REPORT_FAILED;
 }
 
 /* Not a Rockbox thread: it blocks in system() and popen() */
@@ -704,12 +759,11 @@ static void *wifi_worker(void *arg)
             if (patience < 120)
                 patience *= 2;
         }
-        /* reports that waited for a network, or one just asked for */
-        if (was != 2 && wifi_state == 2)
+        /* reports that waited for a network */
+        if (was != 2 && wifi_state == 2 && report_state < REPORT_WANTED)
             report_state = REPORT_WANTED;
-        if (report_state == REPORT_WANTED && wifi_state == 2 && ip[0] &&
-            !debuglog_held())
-            report_state = hiby_report_send() ? REPORT_SENT : REPORT_FAILED;
+        if (wifi_state == 2 && ip[0] && !debuglog_held())
+            wifi_report_step();
         /* memory every 5 minutes, to see what led up to a restart */
         if (++turns % 60 == 0)
         {

@@ -17,7 +17,7 @@ talks out.
   fails is not kept.
 * **IP Address** - what the network gave the player.
 * **Update Rockbox** - see below.
-* **Send Report** - the logs, sent to a private GitHub repo or a laptop:
+* **Send Report** - the logs, sent as an issue on GitHub:
   [Logs and reports](reports.md).
 
 The status bar and the playing screen show it beside the Bluetooth rune: grey off,

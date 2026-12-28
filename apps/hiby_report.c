@@ -17,8 +17,8 @@
  ****************************************************************************/
 
 /* A report: the logs, packed as a GitHub issue. It is masked before it is
- * written, waits on the card in .rockbox/reports, and goes to whatever
- * .rockbox/report.conf names: docs/mods/reports.md. */
+ * written, and waits on the card in .rockbox/reports. It is opened by the
+ * user, who signs this player in once: docs/mods/reports.md. */
 
 #include "config.h"
 #include "system.h"
@@ -41,7 +41,18 @@
 #define pclose hiby_pclose
 #define system hiby_system
 
-#define REPORT_CONF    PIVOT_ROOT ROCKBOX_DIR "/report.conf"
+/* The GitHub App a player signs in to. This only says which one it is, and is
+ * no secret; what the app may do is open issues in REPORT_REPO. */
+#ifndef REPORT_APP
+#define REPORT_APP     ""
+#endif
+#define REPORT_REPO    "WillNHT/rockbox-hiby-r1"
+#define REPORT_LOGIN   "https://github.com/login"
+/* This player's key, and under it the one that gets the next two */
+#define REPORT_KEY     PIVOT_ROOT ROCKBOX_DIR "/report.key"
+#define REPORT_KEY_LEN 1024
+#define REPORT_CONF    "/tmp/rbreport.conf"
+#define REPORT_OUT     "/tmp/rbreport.out"
 #define REPORT_DIR     PIVOT_ROOT ROCKBOX_DIR "/reports"
 #define REPORT_SENDING REPORT_DIR "/sending.json"
 #define REPORT_SLOTS   5
@@ -91,12 +102,78 @@ static void blot_after(char *line, const char *mark, const char *stop)
     }
 }
 
+/* Bluetooth devices named in what was masked so far: "Anna's headphones" */
+static char bt_names[16][64];
+static int bt_name_count;
+
+static void blot_name(char *from, char *to)
+{
+    char name[sizeof(bt_names[0])];
+    int i;
+
+    while (to > from && to[-1] == ' ')
+        to--;
+    snprintf(name, sizeof(name), "%.*s", (int)(to - from), from);
+    for (i = 0; i < bt_name_count && strcmp(bt_names[i], name); i++);
+    if (i == bt_name_count && i < (int)ARRAYLEN(bt_names))
+        strcpy(bt_names[bt_name_count++], name);
+    blot(from, to, '*');
+}
+
+/* Where bluetoothctl and the kernel name a device */
+static void mask_bt(char *line, char *end)
+{
+    static const char * const not_a_name[] = {
+        "Connected:", "Paired:", "Bonded:", "Trusted:", "Blocked:", "RSSI:",
+        "TxPower:", "Class:", "Icon:", "UUIDs:", "Modalias:", "ServicesResolved:",
+        "ManufacturerData", "ServiceData", "LegacyPairing:", "WakeAllowed:",
+        "not available",
+    };
+    char *p, *q;
+    size_t i;
+
+    /* "[NEW] Device <mac> <name>", "[CHG] Device <mac> Name: <name>" */
+    for (p = line; (p = strstr(p, "Device ")); )
+    {
+        p += 7;
+        if (end - p < 19 || !mac_at(p))
+            continue;
+        p += 18;
+        for (i = 0; i < ARRAYLEN(not_a_name); i++)
+            if (!strncmp(p, not_a_name[i], strlen(not_a_name[i])))
+                break;
+        if (i == ARRAYLEN(not_a_name))
+            blot_name(p + (!strncmp(p, "Name: ", 6) ? 6 :
+                           !strncmp(p, "Alias: ", 7) ? 7 : 0), end);
+    }
+    /* bluetoothctl info, indented: not a track called "My Name: ..." */
+    if ((p = strstr(line, "  Name: ")) || (p = strstr(line, "\tName: ")) ||
+        (p = strstr(line, "  Alias: ")) || (p = strstr(line, "\tAlias: ")))
+        blot_name(strchr(p, ':') + 2, end);
+    /* its prompt, "[<name>]# ", the colours' escapes logged as spaces */
+    for (p = line; (p = strchr(p, ']')); p++)
+        if (p[1] == '#' || !strncmp(p + 1, " [0m#", 5))
+        {
+            for (q = p; q > line && q[-1] != '['; q--);
+            if (q > line && strncmp(q, "bluetooth]", 10))
+                blot_name(q, p);
+        }
+    /* the headset's keys: "input: <name> (AVRCP) as /devices/virtual/..." */
+    if ((p = strstr(line, "input: ")) && (q = strstr(p, " as /devices/virtual/")))
+    {
+        if (q - p > 15 && !strncmp(q - 8, " (AVRCP)", 8))
+            q -= 8;
+        blot_name(p + 7, q);
+    }
+}
+
 /* One line: what wpa_cli, ifconfig and the Wi-Fi driver print, and what
  * older logs hold */
 static void mask_line(char *line)
 {
     char *p, *end = line + strlen(line);
 
+    mask_bt(line, end);
     for (p = line; end - p >= 17; p++)
     {
         char *tab = p + 17;
@@ -128,8 +205,8 @@ static void mask_line(char *line)
     blot_after(line, " psk", "");
     blot_after(line, "psk=", "");
     blot_after(line, "inet6 addr: ", " ");
-    blot_after(line, "github_pat_", " \"");
-    blot_after(line, "ghp_", " \"");
+    blot_after(line, "ghu_", " \"");
+    blot_after(line, "ghr_", " \"");
 }
 
 /* A saved network's name or password, wherever it turns up. A name becomes
@@ -255,6 +332,7 @@ static void gather(struct report *r, const char *note)
     size_t start = r->len, had;
     struct stat st;
 
+    bt_name_count = 0;
     add(r, "%s\n", note);
     mask(r, start);
     add(r, "\n- **Version:** %s (%s)\n- **Last session:** %s\n",
@@ -303,6 +381,9 @@ static void gather(struct report *r, const char *note)
     add_title(r, "config.cfg");
     add_tail(r, PIVOT_ROOT ROCKBOX_DIR "/config.cfg", 4000);
     add_end(r);
+
+    for (int i = 0; i < bt_name_count; i++)
+        mask_word(r->text, bt_names[i], '*');
 }
 
 /* -------------------------------------------------------------- packing */
@@ -421,35 +502,188 @@ bool hiby_report_save(const char *note)
 
 /* -------------------------------------------------------------- sending */
 
-bool hiby_report_has_address(void)
+/* One request to GitHub, status and all; 0 if it did not answer. What it
+ * says goes through a file curl reads its options from: a key is on no
+ * command line. The answer is left in REPORT_OUT. */
+static int request(const char *format, ...)
 {
-    return access(REPORT_CONF, F_OK) == 0;
-}
+    char line[256];
+    int status = 0;
+    va_list ap;
+    FILE *fp = fopen(REPORT_CONF, "w");
 
-/* REPORT_SENDING to the url in report.conf, with the token it has there. It
- * is curl's own config file, so the token is on no command line. A token
- * only goes out encrypted. */
-static bool send_one(void)
-{
-    char line[256] = "";
-    FILE *fp = popen("s=; grep -qi authorization " REPORT_CONF " && s='--proto =https'; "
-                     HIBY_CURL "$s -m 60 -K " REPORT_CONF
-                     " -H 'Content-Type: application/json' --data-binary @" REPORT_SENDING
-                     " -o /tmp/rbreport.out -w '%{http_code}\\n' 2>&1", "r");
-    int code = 0;
-
+    unlink(REPORT_OUT);
+    if (!fp)
+        return 0;
+    va_start(ap, format);
+    vfprintf(fp, format, ap);
+    va_end(ap);
+    fclose(fp);
+    fp = popen(HIBY_CURL "-m 60 --proto =https -K " REPORT_CONF
+               " -o " REPORT_OUT " -w '%{http_code}\\n' 2>&1", "r");
     while (fp && fgets(line, sizeof(line), fp))
     {
-        code = atoi(line);
-        if (code < 200 || code > 299)
+        status = atoi(line);
+        if (status < 200 || status > 299)
             hiby_debug_log("report: %s", line);
     }
     if (fp)
         pclose(fp);
-    if (code >= 200 && code <= 299)
+    unlink(REPORT_CONF);
+    return status;
+}
+
+/* A value in what GitHub's login answered, name=value&name=value. It goes
+ * into the next request, so nothing curl would read as more than a value. */
+static bool answered(const char *name, char *value, size_t len)
+{
+    char buf[4096], *p, *save;
+    size_t n = 0, name_len = strlen(name);
+    FILE *fp = fopen(REPORT_OUT, "r");
+
+    value[0] = '\0';
+    if (fp)
+    {
+        n = fread(buf, 1, sizeof(buf) - 1, fp);
+        fclose(fp);
+    }
+    buf[n] = '\0';
+    for (p = strtok_r(buf, "&\r\n", &save); p; p = strtok_r(NULL, "&\r\n", &save))
+        if (!strncmp(p, name, name_len) && p[name_len] == '=')
+        {
+            p += name_len + 1;
+            if (strlen(p) < len &&
+                !p[strspn(p, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+                             "0123456789._-")])
+                strcpy(value, p);
+            break;
+        }
+    return value[0] != '\0';
+}
+
+/* The keys GitHub just gave, onto the card, whole or not at all: the old
+ * ones are no good any more */
+static bool save_key(void)
+{
+    char key[REPORT_KEY_LEN], next[REPORT_KEY_LEN];
+    bool ok;
+    FILE *fp;
+
+    if (!answered("access_token", key, sizeof(key)))
+        return false;
+    answered("refresh_token", next, sizeof(next));
+    unlink(REPORT_OUT);
+    fp = fopen(REPORT_KEY ".tmp", "w");
+    if (!fp)
+        return false;
+    fprintf(fp, "%s\n%s\n", key, next);
+    ok = fflush(fp) == 0 && fsync(fileno(fp)) == 0;
+    ok = fclose(fp) == 0 && ok;
+    return ok && rename(REPORT_KEY ".tmp", REPORT_KEY) == 0;
+}
+
+static void read_key(char *key, char *next)
+{
+    FILE *fp = fopen(REPORT_KEY, "r");
+
+    if (!fp || !fgets(key, REPORT_KEY_LEN, fp))
+        key[0] = '\0';
+    if (!fp || !fgets(next, REPORT_KEY_LEN, fp))
+        next[0] = '\0';
+    if (fp)
+        fclose(fp);
+    key[strcspn(key, "\r\n")] = '\0';
+    next[strcspn(next, "\r\n")] = '\0';
+}
+
+bool hiby_report_signed_in(void)
+{
+    return access(REPORT_KEY, F_OK) == 0;
+}
+
+/* This sign-in, to GitHub; the user's code stands for it */
+static char device_code[REPORT_KEY_LEN];
+static int ask_every, ask_in;   /* calls of hiby_report_ask_key() */
+
+bool hiby_report_ask_code(char *code, size_t len)
+{
+    ask_every = ask_in = 0;
+    system(HIBY_CURL_SETUP);
+    request("url = \"" REPORT_LOGIN "/device/code\"\n"
+            "data = \"client_id=" REPORT_APP "\"\n");
+    return answered("device_code", device_code, sizeof(device_code)) &&
+           answered("user_code", code, len);
+}
+
+int hiby_report_ask_key(void)
+{
+    char error[64];
+
+    if (ask_in-- > 0)
+        return 0;
+    ask_in = ask_every;
+    request("url = \"" REPORT_LOGIN "/oauth/access_token\"\n"
+            "data = \"client_id=" REPORT_APP "\"\n"
+            "data = \"device_code=%s\"\n"
+            "data = \"grant_type=urn:ietf:params:oauth:grant-type:device_code\"\n",
+            device_code);
+    if (save_key())
+    {
+        hiby_debug_log("report: signed in");
+        return 1;
+    }
+    /* no answer: the network may be back next time */
+    if (!answered("error", error, sizeof(error)) ||
+        !strcmp(error, "authorization_pending"))
+        return 0;
+    if (!strcmp(error, "slow_down"))
+    {
+        ask_in = ++ask_every;
+        return 0;
+    }
+    hiby_debug_log("report: not signed in: %s", error);
+    return -1;
+}
+
+static int post(const char *key)
+{
+    return request("url = \"https://api.github.com/repos/" REPORT_REPO "/issues\"\n"
+                   "header = \"Authorization: Bearer %s\"\n"
+                   "header = \"Content-Type: application/json\"\n"
+                   "data-binary = \"@" REPORT_SENDING "\"\n", key);
+}
+
+static bool send_one(void)
+{
+    char key[REPORT_KEY_LEN], next[REPORT_KEY_LEN], line[256];
+    int status;
+    FILE *fp;
+
+    read_key(key, next);
+    status = post(key);
+    if (status == 401)
+    {
+        /* a key lasts 8 hours, the one for the next two 6 months */
+        request("url = \"" REPORT_LOGIN "/oauth/access_token\"\n"
+                "data = \"client_id=" REPORT_APP "\"\n"
+                "data = \"grant_type=refresh_token\"\n"
+                "data = \"refresh_token=%s\"\n", next);
+        if (!save_key())
+        {
+            if (answered("error", line, sizeof(line)))
+            {
+                hiby_debug_log("report: signed out: %s", line);
+                unlink(REPORT_KEY);
+            }
+            return false;
+        }
+        read_key(key, next);
+        status = post(key);
+    }
+    if (status >= 200 && status <= 299)
         return true;
-    /* what the other end had against it */
-    fp = code ? fopen("/tmp/rbreport.out", "r") : NULL;
+    /* what GitHub had against it */
+    fp = status ? fopen(REPORT_OUT, "r") : NULL;
     if (fp && fgets(line, sizeof(line), fp))
         hiby_debug_log("report: %s", line);
     if (fp)
@@ -461,7 +695,7 @@ bool hiby_report_send(void)
 {
     char path[80];
 
-    if (!hiby_report_has_address())
+    if (!hiby_report_signed_in())
         return false;
     system(HIBY_CURL_SETUP);
     /* the one a power cut or a lost network left goes first */
