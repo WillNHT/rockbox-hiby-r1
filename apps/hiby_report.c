@@ -44,7 +44,7 @@
 /* The GitHub App a player signs in to. This only says which one it is, and is
  * no secret; what the app may do is open issues in REPORT_REPO. */
 #ifndef REPORT_APP
-#define REPORT_APP     ""
+#define REPORT_APP     "Iv23lidt22DAiyJwvCO8"
 #endif
 #define REPORT_REPO    "WillNHT/rockbox-hiby-r1"
 #define REPORT_LOGIN   "https://github.com/login"
