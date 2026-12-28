@@ -641,7 +641,7 @@ static void wifi_report(void)
 
     signing_in = !hiby_report_signed_in();
     report_state = signing_in ? REPORT_SIGN_IN : REPORT_WANTED;
-    end = current_tick + 60*HZ;
+    end = current_tick + 120*HZ;    /* longer than the worker tries */
     while (report_state != REPORT_SENT && TIME_BEFORE(current_tick, end))
     {
         if (report_state == REPORT_FAILED)
@@ -660,6 +660,14 @@ static void wifi_report(void)
             lcd_clear_display();
             lcd_update();
             splashf(0, "%s\n%s", str(LANG_REPORT_CODE), report_code);
+        }
+        if (report_state == REPORT_WANTED && shown)
+        {
+            shown = false;
+            end = current_tick + 120*HZ;
+            lcd_clear_display();
+            lcd_update();
+            splash(0, ID2P(LANG_WAIT));
         }
         if (action_userabort(HZ/2))
             break;
@@ -687,6 +695,9 @@ static int wifi_ok_cancel(int action, struct gui_synclist *lists)
 /* The worker's part, once a turn. The user may have left meanwhile. */
 static void wifi_report_step(void)
 {
+    static int tries, rest;
+    int sent;
+
     if (report_state == REPORT_SIGN_IN)
     {
         bool ok = hiby_report_ask_code(report_code, sizeof(report_code));
@@ -699,8 +710,18 @@ static void wifi_report_step(void)
         if (key && report_state == REPORT_CODE)
             report_state = key > 0 ? REPORT_WANTED : REPORT_FAILED;
     }
-    if (report_state == REPORT_WANTED)
-        report_state = hiby_report_send() ? REPORT_SENT : REPORT_FAILED;
+    if (report_state != REPORT_WANTED || rest-- > 0)
+        return;
+    sent = hiby_report_send();
+    if (sent < 0 && ++tries < 5)
+    {
+        /* GitHub turned down a key it gave a second before, and took it
+         * later: 5, 10, 20 and 40 seconds */
+        rest = (1 << (tries - 1)) - 1;
+        return;
+    }
+    tries = rest = 0;
+    report_state = sent > 0 ? REPORT_SENT : REPORT_FAILED;
 }
 
 /* Not a Rockbox thread: it blocks in system() and popen() */

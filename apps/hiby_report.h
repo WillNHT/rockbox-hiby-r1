@@ -17,7 +17,8 @@ bool hiby_report_ask_code(char *code, size_t len);
 /* Every 5 seconds from then on: 1 once the code was typed and the player
  * signed in, 0 before that, -1 if it was refused or took too long */
 int hiby_report_ask_key(void);
-/* Sends every report waiting; false if one would not go */
-bool hiby_report_send(void);
+/* Sends every report waiting: 1 if all went, -1 if GitHub turned one down,
+ * which it may not do a little later, 0 if it could not be asked */
+int hiby_report_send(void);
 
 #endif /* __HIBY_REPORT_H__ */

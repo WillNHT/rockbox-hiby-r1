@@ -24,6 +24,7 @@
 #include "system.h"
 
 #include <ctype.h>
+#include <pthread.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -207,6 +208,9 @@ static void mask_line(char *line)
     blot_after(line, "inet6 addr: ", " ");
     blot_after(line, "ghu_", " \"");
     blot_after(line, "ghr_", " \"");
+    /* an update logs what GitHub answered, headers and all */
+    blot_after(line, "et-Cookie: ", "");
+    blot_after(line, "et-cookie: ", "");
 }
 
 /* A saved network's name or password, wherever it turns up. A name becomes
@@ -431,7 +435,7 @@ static void put_json(FILE *fp, const char *text, size_t most)
             fputs("(at)", fp);
             chars += 3;
         }
-        else
+        else if (*s != '\r' || s[1] != '\n')
             fputc(*s < ' ' || *s >= 0x7f ? '?' : *s, fp);
         s++;
     }
@@ -442,11 +446,27 @@ static void slot_path(char *path, size_t len, int slot)
     snprintf(path, len, REPORT_DIR "/%d.json", slot);
 }
 
+/* The user may save one while the worker puts one back */
+static pthread_mutex_t slots = PTHREAD_MUTEX_INITIALIZER;
+
+/* With slots held: the first one free, REPORT_SLOTS + 1 if none is */
+static int free_slot(char *path, size_t len)
+{
+    int slot;
+
+    for (slot = 1; slot <= REPORT_SLOTS; slot++)
+    {
+        slot_path(path, len, slot);
+        if (access(path, F_OK) != 0)
+            break;
+    }
+    return slot;
+}
+
 bool hiby_report_save(const char *note)
 {
     char path[80], from[80], title[200];
     struct report r = { malloc(REPORT_MAX), 0 };
-    int slot;
     bool ok;
     FILE *fp;
 
@@ -476,15 +496,12 @@ bool hiby_report_save(const char *note)
     ok = fclose(fp) == 0 && ok;
     free(r.text);
 
+    pthread_mutex_lock(&slots);
     /* the oldest goes when all are taken */
-    for (slot = 1; slot <= REPORT_SLOTS; slot++)
+    if (free_slot(path, sizeof(path)) > REPORT_SLOTS)
     {
-        slot_path(path, sizeof(path), slot);
-        if (access(path, F_OK) != 0)
-            break;
-    }
-    if (slot > REPORT_SLOTS)
-    {
+        int slot;
+
         for (slot = 1; slot < REPORT_SLOTS; slot++)
         {
             slot_path(path, sizeof(path), slot);
@@ -494,10 +511,11 @@ bool hiby_report_save(const char *note)
         slot_path(path, sizeof(path), slot);
     }
     /* whole or not at all */
-    if (ok && rename(REPORT_DIR "/new.tmp", path) == 0)
-        return true;
-    unlink(REPORT_DIR "/new.tmp");
-    return false;
+    ok = ok && rename(REPORT_DIR "/new.tmp", path) == 0;
+    pthread_mutex_unlock(&slots);
+    if (!ok)
+        unlink(REPORT_DIR "/new.tmp");
+    return ok;
 }
 
 /* -------------------------------------------------------------- sending */
@@ -653,9 +671,10 @@ static int post(const char *key)
                    "data-binary = \"@" REPORT_SENDING "\"\n", key);
 }
 
-static bool send_one(void)
+/* What GitHub said to it, 0 for nothing or no key */
+static int send_one(void)
 {
-    char key[REPORT_KEY_LEN], next[REPORT_KEY_LEN], line[256];
+    char key[REPORT_KEY_LEN], next[REPORT_KEY_LEN], line[400];
     int status;
     FILE *fp;
 
@@ -675,28 +694,31 @@ static bool send_one(void)
                 hiby_debug_log("report: signed out: %s", line);
                 unlink(REPORT_KEY);
             }
-            return false;
+            return 0;
         }
         read_key(key, next);
         status = post(key);
     }
     if (status >= 200 && status <= 299)
-        return true;
-    /* what GitHub had against it */
+        return status;
+    /* what GitHub had against it, over several lines */
     fp = status ? fopen(REPORT_OUT, "r") : NULL;
-    if (fp && fgets(line, sizeof(line), fp))
-        hiby_debug_log("report: %s", line);
     if (fp)
+    {
+        line[fread(line, 1, sizeof(line) - 1, fp)] = '\0';
         fclose(fp);
-    return false;
+        hiby_debug_log("report: %s", line);
+    }
+    return status;
 }
 
-bool hiby_report_send(void)
+int hiby_report_send(void)
 {
     char path[80];
+    int status, sent = 1;
 
     if (!hiby_report_signed_in())
-        return false;
+        return 0;
     system(HIBY_CURL_SETUP);
     /* the one a power cut or a lost network left goes first */
     for (int slot = 0; slot <= REPORT_SLOTS; slot++)
@@ -706,10 +728,23 @@ bool hiby_report_send(void)
             rename(path, REPORT_SENDING);
         if (access(REPORT_SENDING, F_OK) != 0)
             continue;
-        if (!send_one())
-            return false;
+        status = send_one();
+        if (status == 422)
+        {
+            /* it has something against this one: on to the next */
+            pthread_mutex_lock(&slots);
+            if (free_slot(path, sizeof(path)) <= REPORT_SLOTS)
+                rename(REPORT_SENDING, path);
+            else
+                unlink(REPORT_SENDING); /* the oldest */
+            pthread_mutex_unlock(&slots);
+            sent = -1;
+            continue;
+        }
+        if (status < 200 || status > 299)
+            return status >= 400 && status <= 499 ? -1 : 0;
         unlink(REPORT_SENDING);
         hiby_debug_log("report: sent");
     }
-    return true;
+    return sent;
 }

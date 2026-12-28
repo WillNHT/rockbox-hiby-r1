@@ -230,6 +230,8 @@ static void test_mask(void)
     masked("token ghu_11ABCdef here", "token ghu_******** here");
     masked("12-28 14:03:05 123.4 play: FLAC 44100 Hz", "12-28 14:03:05 123.4 play: FLAC 44100 Hz");
     masked("```\nnot out of its block", "'''\nnot out of its block");
+    masked("Set-Cookie: _gh_sess=vv%2B; path=/", "Set-Cookie: **********************");
+    masked("set-cookie: _octo=GH1.1", "set-cookie: ***********");
 }
 
 static void test_report(void)
@@ -242,7 +244,7 @@ static void test_report(void)
     spit("card/.rockbox/wifi.conf", "network={\n\tssid=\"Home Sweet\"\n\tpsk=\"hunter2hunter2\"\n}\n");
     FILE *fp = fopen(LOG, "a");
     for (int i = 0; i < 3000; i++)
-        fprintf(fp, "line %d on Home Sweet \"quoted\" back\\slash \x01 \xff \xe1\xbb\x9d @claude\n", i);
+        fprintf(fp, "line %d on Home Sweet \"quoted\" back\\slash \x01 \xff \xe1\xbb\x9d @claude\r\n", i);
     fprintf(fp, "[NEW] Device AC:DE:48:00:11:22 Anna's Buds\n");
     fclose(fp);
     fp = fopen("card/.rockbox/crash.log", "a");
@@ -264,6 +266,7 @@ static void test_report(void)
     check(strstr(s, "crashed, see crash.log") != NULL, "says how the last session ended");
     check(strstr(s, "=== crash: signal 11") != NULL, "has the crash");
     check(strstr(s, "line 2999 ") != NULL, "has the end of the log");
+    check(strstr(s, "(at)claude\\n") != NULL, "with nothing for a carriage return");
     snprintf(path, sizeof(path), REPORT_DIR "/%d.json", REPORT_SLOTS + 1);
     check(access(path, F_OK) != 0, "and no more than fit");
 }
@@ -271,10 +274,13 @@ static void test_report(void)
 /* what post_test.py runs, on the card it has set up */
 static int post_report(const char *note)
 {
+    int sent;
+
     debuglog_init("card");
-    if (!hiby_report_save(note))
+    if (note && !hiby_report_save(note))
         return 2;
-    return hiby_report_send() ? 0 : 1;
+    sent = hiby_report_send();
+    return sent > 0 ? 0 : sent ? 3 : 1;
 }
 
 static int sign_in(void)
@@ -296,7 +302,7 @@ int main(int argc, char **argv)
     if (argc > 2)
         return post_report(argv[2]);
     if (argc > 1)
-        return sign_in();
+        return strcmp(argv[1], "send") ? sign_in() : post_report(NULL);
     test_sessions();
     test_log();
     test_mask();
