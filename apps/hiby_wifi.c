@@ -42,6 +42,10 @@
 #include "yesno.h"
 #include "gui/list.h"
 #include "hiby_bluetooth.h"
+#include "hiby_report.h"
+#include "debuglog-linux.h"
+#include "power.h"
+#include "powermgmt.h"
 
 /* every command here runs while Rockbox is at its largest: see hiby_spawn() */
 #define popen  hiby_popen
@@ -73,11 +77,7 @@
 #define UPDATE_URL     PIVOT_ROOT ROCKBOX_DIR "/update.url"
 #define UPDATE_ZIP     PIVOT_ROOT ROCKBOX_DIR "/update.zip"
 #define UPDATE_DIR     PIVOT_ROOT "/.rockbox-update"
-/* curl with TLS GitHub accepts, shipped in the zip (tools/rbcurl): the
- * player's busybox wget fails the handshake. Run from /tmp, where it can
- * be executable. */
-#define UPDATE_CURL    "/tmp/rbcurl"
-#define UPDATE_GET     UPDATE_CURL " -sSfL --cacert " PIVOT_ROOT ROCKBOX_DIR "/lib/cacert.pem "
+#define UPDATE_GET     HIBY_CURL "-fL "
 
 struct wifi_net
 {
@@ -268,7 +268,7 @@ static bool wifi_answers(void)
  * Bluetooth did to the chip, with the seconds since boot */
 static void wifi_debug(const char *cmd)
 {
-    char line[200];
+    char line[256];
     FILE *fp = popen(cmd, "r");
 
     while (fp && fgets(line, sizeof(line), fp))
@@ -549,7 +549,7 @@ static void wifi_update(void)
 
     tag[0] = sum[0] = '\0';
     splash(0, ID2P(LANG_WAIT));
-    system("cp " PIVOT_ROOT ROCKBOX_DIR "/lib/curl " UPDATE_CURL " && chmod +x " UPDATE_CURL);
+    system(HIBY_CURL_SETUP);
     wifi_line("head -n 1 " UPDATE_URL " 2>/dev/null", url, sizeof(url));
     if (url[0])
         /* its second line, if there is one: the sha256 the zip must have */
@@ -559,9 +559,8 @@ static void wifi_update(void)
         /* releases/latest redirects to releases/tag/<version>. What was
          * asked and answered goes to the card: a player that cannot reach
          * GitHub says why there, not only "failed". */
-        wifi_line("{ date; " UPDATE_CURL " --version; cat /etc/resolv.conf; route -n; "
-                  UPDATE_GET "-I -m 15 " UPDATE_RELEASES "/latest || "
-                  "wget -S --spider -T 15 " UPDATE_RELEASES "/latest; } > " WIFI_LOG " 2>&1; "
+        wifi_line("{ date; " HIBY_CURL "--version; cat /etc/resolv.conf; route -n; "
+                  UPDATE_GET "-I -m 15 " UPDATE_RELEASES "/latest; } > " WIFI_LOG " 2>&1; "
                   "sed -n 's|.*/releases/tag/||p' " WIFI_LOG " | head -n 1",
                   tag, sizeof(tag));
         if (!tag[0])
@@ -585,8 +584,8 @@ static void wifi_update(void)
     /* the codecs are about to be replaced */
     audio_stop();
     splash(0, ID2P(LANG_WIFI_DOWNLOADING));
-    snprintf(cmd, sizeof(cmd), "{ " UPDATE_GET "-m 900 -o " UPDATE_ZIP " '%s' || wget -T 30 -O "
-             UPDATE_ZIP " '%s'; } >> " WIFI_LOG " 2>&1%s%s%s", url, url,
+    snprintf(cmd, sizeof(cmd), UPDATE_GET "-m 900 -o " UPDATE_ZIP " '%s' >> "
+             WIFI_LOG " 2>&1%s%s%s", url,
              sum[0] ? " && [ \"$(sha256sum < " UPDATE_ZIP " | cut -c1-64)\" = \"" : "",
              sum, sum[0] ? "\" ]" : "");
     /* unpacked beside the install and moved in file by file: a download cut
@@ -606,6 +605,71 @@ static void wifi_update(void)
     system_reboot();
 }
 
+/* Send Report. Asking GitHub here would stop the music, so the worker does. */
+static volatile enum
+{
+    REPORT_IDLE, REPORT_SENT, REPORT_FAILED,
+    REPORT_WANTED,  /* send what waits on the card */
+    REPORT_SIGN_IN, /* get a code */
+    REPORT_CODE     /* report_code is up: has it been typed in? */
+} report_state;
+static char report_code[16];
+
+static void wifi_report(void)
+{
+    const char *lines[] = { ID2P(LANG_REPORT), ID2P(LANG_REPORT_PUBLIC),
+                            ID2P(LANG_REPORT_MASKED), ID2P(LANG_REPORT_SHOWN) };
+    const struct text_message message = { lines, 4 };
+    char note[100] = "";
+    bool signing_in, shown = false;
+    long end;
+
+    if (gui_syncyesno_run(&message, NULL, NULL) != YESNO_YES)
+        return;
+    splash(HZ, ID2P(LANG_REPORT_NOTE));
+    if (kbd_input(note, sizeof(note), NULL) < 0)
+        return;
+    splash(0, ID2P(LANG_WAIT));
+    if (!hiby_report_save(note))
+    {
+        wifi_msg = LANG_REPORT_FAILED;
+        return;
+    }
+    wifi_msg = LANG_REPORT_SAVED;
+    if (wifi_state != 2)
+        return;
+
+    signing_in = !hiby_report_signed_in();
+    report_state = signing_in ? REPORT_SIGN_IN : REPORT_WANTED;
+    end = current_tick + 60*HZ;
+    while (report_state != REPORT_SENT && TIME_BEFORE(current_tick, end))
+    {
+        if (report_state == REPORT_FAILED)
+        {
+            if (signing_in || hiby_report_signed_in())
+                break;
+            /* GitHub no longer takes the key it had */
+            signing_in = true;
+            report_state = REPORT_SIGN_IN;
+        }
+        if (report_state == REPORT_CODE && !shown)
+        {
+            shown = true;
+            end = current_tick + 15*60*HZ; /* as long as the code is good */
+            /* the keyboard is still there, with a Cancel that does nothing */
+            lcd_clear_display();
+            lcd_update();
+            splashf(0, "%s\n%s", str(LANG_REPORT_CODE), report_code);
+        }
+        if (action_userabort(HZ/2))
+            break;
+    }
+    if (report_state == REPORT_SENT)
+        wifi_msg = LANG_REPORT_SENT;
+    else if (report_state >= REPORT_SIGN_IN)
+        report_state = REPORT_IDLE;
+}
+
 static int wifi_ok_cancel(int action, struct gui_synclist *lists)
 {
     (void)lists;
@@ -618,6 +682,25 @@ static int wifi_ok_cancel(int action, struct gui_synclist *lists)
         return ACTION_REDRAW;
     }
     return action;
+}
+
+/* The worker's part, once a turn. The user may have left meanwhile. */
+static void wifi_report_step(void)
+{
+    if (report_state == REPORT_SIGN_IN)
+    {
+        bool ok = hiby_report_ask_code(report_code, sizeof(report_code));
+        if (report_state == REPORT_SIGN_IN)
+            report_state = ok ? REPORT_CODE : REPORT_FAILED;
+    }
+    else if (report_state == REPORT_CODE)
+    {
+        int key = hiby_report_ask_key();
+        if (key && report_state == REPORT_CODE)
+            report_state = key > 0 ? REPORT_WANTED : REPORT_FAILED;
+    }
+    if (report_state == REPORT_WANTED)
+        report_state = hiby_report_send() ? REPORT_SENT : REPORT_FAILED;
 }
 
 /* Not a Rockbox thread: it blocks in system() and popen() */
@@ -650,8 +733,9 @@ static void *wifi_worker(void *arg)
         /* off costs one access() a turn; on, one wpa_cli */
         wifi_state = !wifi_is_on() ? 0 : wifi_status(ssid, ip) ? 2 : 1;
         if (was != wifi_state)
-            hiby_debug_log("wifi %ld: state %d -> %d %s", current_tick / HZ,
-                           was, wifi_state, ssid);
+            /* not which network: these lines get pasted into issues */
+            hiby_debug_log("wifi %ld: state %d -> %d", current_tick / HZ,
+                           was, wifi_state);
         unjoined = wifi_state == 1 ? unjoined + 1 : 0;
         if ((was == 2 && wifi_state != 2) || unjoined == 12)
             /* the network went, or a minute on has joined nothing (v0.39.5
@@ -675,10 +759,19 @@ static void *wifi_worker(void *arg)
             if (patience < 120)
                 patience *= 2;
         }
+        /* reports that waited for a network */
+        if (was != 2 && wifi_state == 2 && report_state < REPORT_WANTED)
+            report_state = REPORT_WANTED;
+        if (wifi_state == 2 && ip[0] && !debuglog_held())
+            wifi_report_step();
         /* memory every 5 minutes, to see what led up to a restart */
         if (++turns % 60 == 0)
+        {
             wifi_debug("grep -E '^(MemFree|Cached):' /proc/meminfo; "
                        "grep -E '^(VmRSS|Threads):' /proc/$PPID/status");
+            hiby_debug_log("battery %d%% %d mV%s", battery_level(),
+                           battery_voltage(), charger_inserted() ? ", charging" : "");
+        }
         usleep(5000000);
     }
     return NULL;
@@ -722,6 +815,7 @@ int hiby_wifi_menu(void)
         simplelist_addline("%s: %s", (const char *)str(LANG_WIFI_ADDRESS),
                            ip[0] ? ip : "-");
         simplelist_addline("%s", (const char *)str(LANG_WIFI_UPDATE));
+        simplelist_addline("%s", (const char *)str(LANG_REPORT));
         info.count = simplelist_get_line_count();
         simplelist_show_list(&info);
 
@@ -743,6 +837,8 @@ int hiby_wifi_menu(void)
             else
                 splash(HZ*2, ID2P(LANG_BT_DISCONNECTED));
         }
+        else if (info.selection == 4)
+            wifi_report();
         /* the address line: just re-show */
     }
     return 0;

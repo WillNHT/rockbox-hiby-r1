@@ -33,7 +33,6 @@
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
-#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -92,8 +91,6 @@
 #define BT_LAST_FILE     BT_DIR "/rb_bt_last.txt"
 #define BT_OFFSET_FILE   BT_DIR "/rb_bt_offsets.txt"  /* "<mac> <ms>" a line */
 #define BT_RX_FILE       BT_DIR "/rb_bt_rx.txt"   /* there while Receive Audio is on */
-#define BT_LOG_FILE      "/data/mnt/sd_0/rockbox-bt-debug.log"
-#define BT_LOG_MAX       (512*1024)
 
 /* hiby/pcm-alsa-hiby.c and pcm-alsa.c */
 int pcm_alsa_switch_playback_device(const char *device);
@@ -187,26 +184,12 @@ static void bt_mix_apply(void);
 
 /* --------------------------------------------------------------- logging */
 
-/* Only when the log file is already there: create an empty
- * rockbox-bt-debug.log on the card to switch it on */
+#ifndef HAVE_DEBUGLOG
 void hiby_debug_log(const char *format, ...)
 {
-    va_list ap;
-    FILE *fp = fopen(BT_LOG_FILE, "r+");
-
-    if (!fp)
-        return;
-    fseek(fp, 0, SEEK_END);
-    if (ftell(fp) > BT_LOG_MAX)
-        fp = freopen(BT_LOG_FILE, "w", fp);
-    if (!fp)
-        return;
-    va_start(ap, format);
-    vfprintf(fp, format, ap);
-    va_end(ap);
-    fputc('\n', fp);
-    fclose(fp);
+    (void)format;
 }
+#endif
 
 /* ------------------------------------------------- the commands, or a fake */
 
@@ -375,7 +358,12 @@ static pid_t hiby_spawn(const char *cmd, int in, int out, int secs)
         _exit(127);
     }
     if (pid < 0)
-        hiby_debug_log("spawn failed (%s): %s", strerror(errno), cmd);
+    {
+        /* up to a Wi-Fi password, if it sets one */
+        const char *psk = strstr(cmd, " psk ");
+        hiby_debug_log("spawn failed (%s): %.*s", strerror(errno),
+                       psk ? (int)(psk - cmd) + 4 : (int)strlen(cmd), cmd);
+    }
     return pid;
 }
 

@@ -17,6 +17,8 @@ talks out.
   fails is not kept.
 * **IP Address** - what the network gave the player.
 * **Update Rockbox** - see below.
+* **Send Report** - the logs, sent as an issue on GitHub:
+  [Logs and reports](reports.md).
 
 The status bar and the playing screen show it beside the Bluetooth rune: grey off,
 white on, blue once a network is joined (`%WF` in a skin: off, on, joined).
@@ -67,12 +69,13 @@ http://192.168.1.20:8000/rockbox.zip
 While that file exists **Update Rockbox** installs from it, whatever the version;
 delete it to go back to releases.
 
-The download is not authenticated: the player's `wget` speaks HTTPS but cannot check
-certificates, and a release is not checked against anything. Update on a network
-you trust.
+A release only comes from a server whose certificate `curl` has checked against
+`.rockbox/lib/cacert.pem`, so a network cannot swap it for something else; the clock has
+to be about right for that. The zip itself is not signed. An `http://` address in
+`update.url` is not checked at all: put the SHA-256 on the second line.
 
 Networks and passwords are kept by `wpa_supplicant` in `/.rockbox/wifi.conf`, in plain
-text, like HiBy OS keeps its own.
+text, like HiBy OS keeps its own. The passwords are never in a log or a report.
 
 Wi-Fi is at the top of Settings. To put it on the main menu as well, show it in
 Settings > Controls > Main Menu Layout.

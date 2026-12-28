@@ -150,12 +150,23 @@ jobs:
           (cd /tmp/rbcurl-zip && zip -qr "$OLDPWD/rockbox.zip" .rockbox)
           cp rockbox.zip ../out/rockbox-hibyr1.zip
           cp rockbox-fonts.zip ../out/rockbox-hibyr1-fonts.zip
+          # what turns the addresses in a crash.log into function names
+          mkdir ../symbols
+          zip -qj "../symbols/rockbox-hibyr1-$VERSION-symbols.zip" \
+            rockbox.elf lib/rbcodec/codecs/*.elf
         fi
 
     - uses: actions/upload-artifact@v7
       with:
         name: ${{ matrix.name }}
         path: out/*
+        if-no-files-found: error
+
+    - uses: actions/upload-artifact@v7
+      if: matrix.type != 'B'
+      with:
+        name: symbols
+        path: symbols/*
         if-no-files-found: error
 
   themes:
@@ -331,7 +342,7 @@ jobs:
     runs-on: ubuntu-latest
     name: Publish release
     steps:
-    # Only the card bundle, the bootloader and r1.upt: the per-part zips
+    # Only the card bundle, the bootloader, r1.upt and the symbols: the per-part zips
     # are build intermediates already inside the bundle.
     - uses: actions/download-artifact@v7
       with:
@@ -340,6 +351,10 @@ jobs:
     - uses: actions/download-artifact@v7
       with:
         name: bootloader
+        path: dist
+    - uses: actions/download-artifact@v7
+      with:
+        name: symbols
         path: dist
     - uses: actions/download-artifact@v7
       continue-on-error: true  # patched-firmware may have failed
@@ -374,6 +389,7 @@ jobs:
         | \`rockbox-hibyr1-${TAG}-sdcard.zip\` | Unzip to the card root. |
         | \`r1.upt\` | Stock HiBy firmware with this fork's bootloader (if present). Copy to the card root and run the player's firmware update. Needed on first install and when the notes above say the bootloader changed. |
         | \`bootloader.r1\` | The bare bootloader, for \`tools/r1_patcher\`. |
+        | \`rockbox-hibyr1-${TAG}-symbols.zip\` | Not for the card: reads the addresses in a crash log. |
 
         Check downloads against \`SHA256SUMS\`.
         EOF

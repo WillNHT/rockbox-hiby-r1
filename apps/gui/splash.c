@@ -36,6 +36,9 @@
 #include "misc.h" /* get_current_activity */
 #include "skin_engine/skin_layer.h"
 #endif
+#ifdef HAVE_DEBUGLOG
+#include "debuglog-linux.h"
+#endif
 
 static long progress_next_tick, talked_tick;
 
@@ -85,6 +88,10 @@ static bool splash_internal(struct screen * screen, const char *fmt, va_list ap,
 
     vsnprintf(splash_buf, sizeof(splash_buf), fmt, ap);
     va_end(ap);
+#ifdef HAVE_DEBUGLOG
+    if (!addl_lines) /* not every step of a progress bar */
+        debuglog_crumb("splash: %s", splash_buf);
+#endif
 
     /* break splash string into display lines, doing proper word wrap */
     next = strptokspn_r(splash_buf, matchstr, &next_len, &store);

@@ -34,6 +34,9 @@
 #include "rolo.h"
 #include "rbpaths.h"
 #include "pathfuncs.h"
+#ifdef HAVE_DEBUGLOG
+#include "debuglog-linux.h"
+#endif
 
 //#define LOGF_ENABLE
 #include "logf.h"
@@ -101,6 +104,9 @@ int rolo_load(const char* filename)
 #endif
 
     logf("execl: %s", buf);
+#ifdef HAVE_DEBUGLOG
+    debuglog_end("another Rockbox");
+#endif
     execl(buf, BOOTFILE, NULL);
 
     rolo_error("Failed to launch!", strerror(errno));

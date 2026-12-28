@@ -164,6 +164,9 @@ target/hosted/sysfs.c
 target/hosted/backlight-unix.c
 target/hosted/system-hosted.c
 target/hosted/crashlog-linux.c
+#ifdef HAVE_DEBUGLOG
+target/hosted/debuglog-linux.c
+#endif
 target/hosted/lcd-linuxfb.c
 target/hosted/power-linux.c
 #endif

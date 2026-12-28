@@ -96,4 +96,4 @@ The debug log's `bt rx:` line says how much the capture and the ring hold.
 
 ## Debug log
 
-Nothing is logged by default. Create an empty `rockbox-bt-debug.log` at the root of the SD card to switch logging on; it is cut back once it passes 512 KB.
+What Bluetooth does goes into `rockbox-bt-debug.log` at the root of the SD card, with the rest of what the player writes down: [Logs and reports](reports.md).

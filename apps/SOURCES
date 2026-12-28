@@ -92,6 +92,7 @@ hiby_bluetooth.c
 #endif
 #if defined(HIBY_LINUX) && !defined(SIMULATOR)
 hiby_wifi.c
+hiby_report.c
 #endif
 shortcuts.c
 status.c

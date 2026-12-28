@@ -39,6 +39,9 @@
 #include "logf.h"
 #include "rbpaths.h"
 #include "crashlog-linux.h"
+#ifdef HAVE_DEBUGLOG
+#include "debuglog-linux.h"
+#endif
 
 const char *handle_special_dirs(const char *dir, unsigned flags,
                                 char *buf, const size_t bufsize);
@@ -161,6 +164,9 @@ void power_off(void)
 #ifdef HAVE_SHUTDOWN_WATCHDOG
     shutdown_watchdog_arm(false);
 #endif
+#ifdef HAVE_DEBUGLOG
+    debuglog_end("power off");
+#endif
     backlight_hw_on();
     button_close_device();
     sync();
@@ -184,6 +190,9 @@ void system_init(void)
     char crashlog_buf[256];
     crashlog_init(handle_special_dirs(ROCKBOX_DIR "/crash.log", 0,
                                       crashlog_buf, sizeof(crashlog_buf)));
+#ifdef HAVE_DEBUGLOG
+    debuglog_init(PIVOT_ROOT);
+#endif
 
     stack_t ss;
     ss.ss_sp = crash_stack;
@@ -210,6 +219,9 @@ void system_reboot(void)
 {
 #ifdef HAVE_SHUTDOWN_WATCHDOG
     shutdown_watchdog_arm(true);
+#endif
+#ifdef HAVE_DEBUGLOG
+    debuglog_end("restart");
 #endif
     backlight_hw_off();
     system("/sbin/reboot");
