@@ -33,6 +33,10 @@ jobs:
     # The cover decoder against damaged files, under the sanitizers.
     - name: Run the JPEG decoder fuzz suite
       run: make -C tools/jpeg_test test
+    # The framebuffer driver and the display benchmark, on a panel that is
+    # not there: what the benchmark reports on a device rests on this.
+    - name: Run the display suite
+      run: make -C tools/display_test test
     - name: Assert the input floor is untouched
       env:
         BASE_REF: ${{ github.base_ref || github.event.repository.default_branch }}
@@ -197,6 +201,18 @@ jobs:
           d=$(ae $s); echo "$s vs Library: $d"
           [ "$d" -lt 2000 ]
         done
+
+    # The [scene] sums printed here are what the R1 has to give in its own
+    # report for the same commit (docs/mods/display-benchmark.md).
+    - name: Display benchmark
+      if: env.SIM_SCRIPT == 'tools/simctl/tests/smoke.txt'
+      run: |
+        o=shots/display_bench
+        RBSIM_DIR=$PWD/sim xvfb-run -a bash tools/simctl/simctl.sh "$PWD/tools/simctl/tests/display_bench.txt" "$PWD/$o"
+        cp sim/simdisk/display_bench/*.txt "$o"
+        grep '^version' "$o/measure_01.txt"
+        sed -n '/^\[scene\]/,/^$/p' "$o/measure_01.txt"
+        grep -qx END "$o/measure_01.txt"
 
     - name: Simulator log
       if: always()
