@@ -30,6 +30,7 @@ Headset buttons work as media keys. Earbuds put back in the case and taken out a
 
 *   Nothing Bluetooth does blocks the UI: the commands run on a thread of their own and the screen updates as they finish.
 *   When the headset goes away (switched off, out of range), playback pauses and the jack takes over, as on a phone. A headset that disappears in the middle of a route falls back to the jack instead of crashing.
+*   A Bluetooth command that hangs is stopped after ten seconds. If Bluetooth does not answer when it is turned on, its whole stack is started again: switching it off and on does what restarting the player did.
 *   Bluetooth comes back on after a reboot if it was on. The stock bootloader suspends the stack at boot; turning Bluetooth on resumes it, so the custom bootloader is no longer required, only faster.
 
 ## Receiving audio

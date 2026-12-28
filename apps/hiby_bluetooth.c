@@ -325,7 +325,7 @@ static int bt_acl_count(void)
  * Rockbox for them, and once the audio buffer has filled the kernel can
  * refuse that (ENOMEM): Wi-Fi and Bluetooth then run nothing at all until
  * a restart. A vfork() child borrows our memory until it execs. The child
- * only calls dup2(), fcntl(), execl() and _exit(). */
+ * only calls dup2(), fcntl(), alarm(), execl() and _exit(). */
 static pid_t spawn_pid[1024];   /* by the fd hiby_popen() hands out */
 
 /* Debug toggle while Wi-Fi and Bluetooth are broken in v0.39.5, the first
@@ -346,16 +346,22 @@ static bool spawn_forks(void)
     return forks;
 }
 
-static pid_t hiby_spawn(const char *cmd, int fd, int to)
+/* in and out for its stdin and stdout, or -1. With secs it is killed when
+ * it takes longer (SIGALRM; an alarm outlives exec, not fork, so only what
+ * cmd execs): bluetoothctl waits for ever for a bluetoothd that is gone. */
+static pid_t hiby_spawn(const char *cmd, int in, int out, int secs)
 {
     pid_t pid = vfork();
 
     if (pid == 0)
     {
-        if (fd >= 0 && fd == to)
-            fcntl(fd, F_SETFD, 0);
-        else if (fd >= 0)
-            dup2(fd, to);
+        if (in == 0 || out == 1)
+            fcntl(in == 0 ? in : out, F_SETFD, 0);
+        if (in > 0)
+            dup2(in, 0);
+        if (out >= 0 && out != 1)
+            dup2(out, 1);
+        alarm(secs);
         execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
         _exit(127);
     }
@@ -386,11 +392,11 @@ int hiby_system(const char *cmd)
 
     if (spawn_forks())
         return system(cmd);
-    pid = hiby_spawn(cmd, -1, -1);
+    pid = hiby_spawn(cmd, -1, -1, 0);
     return pid < 0 ? -1 : hiby_wait(pid);
 }
 
-FILE *hiby_popen(const char *cmd, const char *mode)
+static FILE *spawn_popen(const char *cmd, const char *mode, int secs)
 {
     int p[2], mine, theirs;
     bool rd = mode[0] == 'r';
@@ -408,7 +414,7 @@ FILE *hiby_popen(const char *cmd, const char *mode)
     fcntl(mine, F_SETFD, FD_CLOEXEC);
     fcntl(theirs, F_SETFD, FD_CLOEXEC);
     if (mine >= (int)ARRAYLEN(spawn_pid)
-        || (pid = hiby_spawn(cmd, theirs, rd ? 1 : 0)) < 0)
+        || (pid = hiby_spawn(cmd, rd ? -1 : theirs, rd ? theirs : -1, secs)) < 0)
     {
         close(p[0]);
         close(p[1]);
@@ -426,6 +432,11 @@ FILE *hiby_popen(const char *cmd, const char *mode)
     return fp;
 }
 
+FILE *hiby_popen(const char *cmd, const char *mode)
+{
+    return spawn_popen(cmd, mode, 0);
+}
+
 int hiby_pclose(FILE *fp)
 {
     pid_t pid;
@@ -438,10 +449,38 @@ int hiby_pclose(FILE *fp)
     return hiby_wait(pid);
 }
 
-#define bt_popen(cmd) hiby_popen(cmd, "r")
+/* An interactive bluetoothctl that was told to go: two seconds for it */
+static void bt_reap(pid_t pid)
+{
+    for (int i = 0; i < 20; i++)
+    {
+        if (waitpid(pid, NULL, WNOHANG) != 0)
+            return;
+        usleep(100000);
+    }
+    hiby_debug_log("bt: bluetoothctl %d stuck, killed", (int)pid);
+    kill(pid, SIGKILL);
+    waitpid(pid, NULL, 0);
+}
+
+/* Longer than a command takes; a connect that does goes on without it */
+#define BT_CMD_SECS 10
+#define bt_popen(cmd) spawn_popen(cmd, "r", BT_CMD_SECS)
 #define bt_pclose hiby_pclose
-#define bt_scan_open() hiby_popen("bluetoothctl >/dev/null 2>&1", "w")
-#define bt_scan_close hiby_pclose
+#define bt_scan_open() hiby_popen("exec bluetoothctl >/dev/null 2>&1", "w")
+
+static void bt_scan_close(FILE *fp)
+{
+    pid_t pid = spawn_pid[fileno(fp)];
+
+    if (spawn_forks())
+    {
+        pclose(fp);
+        return;
+    }
+    fclose(fp);
+    bt_reap(pid);
+}
 
 /* One /sys/class/bluetooth/hci0:<handle> per link, audio or not: no fork.
  * Listed by hand: glob() needs glibc 2.27, newer than the player's, and
@@ -487,7 +526,7 @@ static bool bt_cmd(const char *cmd, const char *want)
 static bool bt_ctl(const char *verb, const char *mac, const char *want)
 {
     char cmd[96];
-    snprintf(cmd, sizeof(cmd), "bluetoothctl %s %s 2>&1", verb, mac ? mac : "");
+    snprintf(cmd, sizeof(cmd), "exec bluetoothctl %s %s 2>&1", verb, mac ? mac : "");
     return bt_cmd(cmd, want);
 }
 
@@ -708,7 +747,7 @@ static void bt_refresh_info(const char *mac)
     char *p, *save;
 
     bt_pcm_path(mac, path, sizeof(path), false);
-    snprintf(cmd, sizeof(cmd), "bluealsa-cli info '%s' 2>/dev/null", path);
+    snprintf(cmd, sizeof(cmd), "exec bluealsa-cli info '%s' 2>/dev/null", path);
     fp = bt_popen(cmd);
     while (fp && fgets(line, sizeof(line), fp))
     {
@@ -726,7 +765,7 @@ static void bt_refresh_info(const char *mac)
         bt_pclose(fp);
 
     /* "Battery Percentage: 0x50 (80)", where BlueZ knows it */
-    snprintf(cmd, sizeof(cmd), "bluetoothctl info %s 2>/dev/null", mac);
+    snprintf(cmd, sizeof(cmd), "exec bluetoothctl info %s 2>/dev/null", mac);
     fp = bt_popen(cmd);
     while (fp && fgets(line, sizeof(line), fp))
         if ((p = strstr(line, "Battery Percentage:")) && (p = strchr(p, '(')))
@@ -841,7 +880,7 @@ static void bt_rx_paths(const char *mac)
 
     if (bt.rx_name[0])
         return;
-    snprintf(cmd, sizeof(cmd), "bluetoothctl info %s 2>/dev/null", mac);
+    snprintf(cmd, sizeof(cmd), "exec bluetoothctl info %s 2>/dev/null", mac);
     fp = bt_popen(cmd);
     while (fp && fgets(line, sizeof(line), fp))
         if ((p = strstr(line, "Name: ")))
@@ -1003,9 +1042,9 @@ static bool bt_pair(const char *mac)
     int in[2], out[2];
     char buf[1024];
     size_t len = 0;
-    bool ok = false;
+    bool ok = false, again = false;
     pid_t pid;
-    int ms;
+    long end;
 
     if (pipe(in) < 0)
         return false;
@@ -1015,17 +1054,15 @@ static bool bt_pair(const char *mac)
         close(in[1]);
         return false;
     }
-    pid = fork();
-    if (pid == 0)
+    for (int i = 0; i < 2; i++)
     {
-        dup2(in[0], 0);
-        dup2(out[1], 1);
-        dup2(out[1], 2);
-        for (int fd = 3; fd < 256; fd++)
-            close(fd);
-        execlp("bluetoothctl", "bluetoothctl", (char *)NULL);
-        _exit(127);
+        fcntl(in[i], F_SETFD, FD_CLOEXEC);
+        fcntl(out[i], F_SETFD, FD_CLOEXEC);
     }
+    /* hiby_spawn(), as everything here: a fork() of all of Rockbox was
+       refused once it had played for a while, and nothing paired until a
+       restart */
+    pid = hiby_spawn("exec bluetoothctl 2>&1", in[0], out[1], 0);
     close(in[0]);
     close(out[1]);
     if (pid < 0)
@@ -1037,16 +1074,14 @@ static bool bt_pair(const char *mac)
 
     snprintf(buf, sizeof(buf), "agent DisplayYesNo\ndefault-agent\npair %s\n", mac);
     bt_say(in[1], buf);
-    for (ms = 0; ms < 30000; )
+    end = current_tick + 30*HZ;
+    while (TIME_BEFORE(current_tick, end))
     {
         struct pollfd pfd = { out[0], POLLIN, 0 };
         ssize_t n;
 
         if (poll(&pfd, 1, 500) <= 0)
-        {
-            ms += 500;
             continue;
-        }
         if (len >= sizeof(buf) - 1)
             len = 0;
         n = read(out[0], buf + len, sizeof(buf) - 1 - len);
@@ -1061,11 +1096,19 @@ static bool bt_pair(const char *mac)
             ok = true;
             break;
         }
-        if (strstr(buf, "Failed to pair") || strstr(buf, "not available"))
+        /* a headset can miss the first call */
+        if (!again && strstr(buf, "ConnectionAttemptFailed"))
+        {
+            again = true;
+            snprintf(buf, sizeof(buf), "pair %s\n", mac);
+            bt_say(in[1], buf);
+        }
+        else if (strstr(buf, "Failed to pair") || strstr(buf, "not available"))
             break;
-        if (strstr(buf, "PIN code"))
+        else if (strstr(buf, "PIN code"))
             bt_say(in[1], "0000\n");
-        else if (strstr(buf, "Confirm passkey"))
+        /* the whole prompt: the code can come in a later read */
+        else if (strstr(buf, "Confirm passkey") && strstr(buf, "(yes/no)"))
         {
             char *p = strstr(buf, "Confirm passkey") + 15;
             int wait;
@@ -1082,6 +1125,7 @@ static bool bt_pair(const char *mac)
             bt.passkey[0] = '\0';
             pthread_mutex_unlock(&bt_mtx);
             bt_changed();
+            end = current_tick + 30*HZ;
         }
         else if (strstr(buf, "(yes/no)"))
             bt_say(in[1], "yes\n");   /* authorize: the user picked it */
@@ -1092,13 +1136,7 @@ static bool bt_pair(const char *mac)
     bt_say(in[1], "quit\n");
     close(in[1]);
     close(out[0]);
-    for (ms = 0; ms < 2000 && waitpid(pid, NULL, WNOHANG) == 0; ms += 100)
-        usleep(100000);
-    if (ms >= 2000)
-    {
-        kill(pid, SIGKILL);
-        waitpid(pid, NULL, 0);
-    }
+    bt_reap(pid);
     return ok;
 }
 #endif
@@ -1147,7 +1185,10 @@ static void bt_connect(const char *mac, bool quiet)
         if (sender && !bt_rx_on)
             bt_set_receive(true);
         bt_ctl("trust", mac, NULL);
-        bt_ctl("connect", mac, "Connection successful");
+        /* a headset can miss the first call */
+        if (!bt_ctl("connect", mac, "Connection successful") && !quiet
+            && !bt_wait_sink(mac, sender, 2000))
+            bt_ctl("connect", mac, NULL);
         if (!bt_wait_sink(mac, sender, 8000))
         {
             if (!quiet)
@@ -1227,34 +1268,58 @@ static void bt_set_receive(bool on)
         bt_reconnect();
 }
 
+/* bluetoothd can still be settling: keep asking */
+static bool bt_radio_on(void)
+{
+    long end = current_tick + 15*HZ;
+
+    while (!bt_ctl("power", "on", "succeeded"))
+    {
+        if (TIME_AFTER(current_tick, end))
+            return false;
+        usleep(1000000);
+    }
+    return true;
+}
+
 static void bt_power_on(void)
 {
     FILE *fp;
     int i;
-    bool wifi = false;
+    bool on;
 
     bt_power = BT_STARTING;
     bt_changed();
+#ifndef SIMULATOR
+    bool wifi = false;
+
     /* the stock bootloader suspends the stack: services gone, driver out */
     if (access(BT_HCI, F_OK) != 0)
     {
-#ifndef SIMULATOR
         wifi = hiby_wifi_pause();
-#endif
-        /* not into our pipe: the daemons it starts would hold it open */
-        bt_cmd("/usr/bin/bt_resume >/dev/null 2>&1", NULL);
+        hiby_system("/usr/bin/bt_resume >/dev/null 2>&1");
     }
+#endif
     /* HiBy's bt_init brings the stack up at boot and leaves it off */
     for (i = 0; i < 30 && bt_cmd("pgrep -f '[b]t_init'", NULL); i++)
         usleep(1000000);
-    /* bluetoothd can still be settling: keep asking */
-    for (i = 0; i < 30 && !bt_ctl("power", "on", "succeeded"); i++)
-        usleep(1000000);
+    on = bt_radio_on();
 #ifndef SIMULATOR
+    if (!on)
+    {
+        /* bluetoothd hung or gone, or the radio wedged: the stack down and
+           up again, which used to take a restart of the player */
+        hiby_debug_log("bt: no answer, starting the stack again");
+        if (!wifi)
+            wifi = hiby_wifi_pause();
+        hiby_system("/usr/bin/bt_suspend >/dev/null 2>&1; "
+                    "/usr/bin/bt_resume >/dev/null 2>&1");
+        on = bt_radio_on();
+    }
     if (wifi)
         hiby_wifi_resume();
 #endif
-    if (i >= 30)
+    if (!on)
     {
         /* why, in the log */
         bt_cmd("{ rfkill list; hciconfig -a; ps | grep -E '[b]lue|[p]atchram|[d]bus'; "
@@ -1502,14 +1567,16 @@ static void *bt_worker(void *arg)
              * hciconfig, which the next change of profile undoes, is the
              * fallback. 4/20: audio, a loudspeaker. */
             if (scan_rx)
-                bt_cmd("bluetoothctl discoverable-timeout 0 2>&1; "
-                       "bluetoothctl discoverable on 2>&1; "
-                       "hciconfig hci0 class 2>&1 | grep -q 'Class: 0x..04' || { "
+            {
+                bt_ctl("discoverable-timeout", "0", NULL);
+                bt_ctl("discoverable", "on", NULL);
+                bt_cmd("hciconfig hci0 class 2>&1 | grep -q 'Class: 0x..04' || { "
                        "btmgmt class 4 20 </dev/null >/dev/null 2>&1 & p=$!; "
                        "sleep 1; kill $p 2>/dev/null; "
                        "hciconfig hci0 class 2>&1 | grep -q 'Class: 0x..04' || "
                        "hciconfig hci0 class 0x240414 2>&1; }; "
                        "hciconfig hci0 class 2>&1", NULL);
+            }
 #endif
             fputs(scan_rx ? "agent NoInputNoOutput\ndefault-agent\npairable on\n"
                             "discoverable on\nscan on\n" : "scan on\n", scan);
