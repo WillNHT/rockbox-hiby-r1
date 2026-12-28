@@ -30,6 +30,9 @@ jobs:
     # gate here glue_test went stale when the overlays moved to a layer.
     - name: Run the Canvas test suites
       run: make -C tools/canvas_test test
+    # Dual output: the jack kept in step with a Bluetooth headset.
+    - name: Run the Bluetooth sync tests
+      run: make -C tools/bt_test test
     # The cover decoder against damaged files, under the sanitizers.
     - name: Run the JPEG decoder fuzz suite
       run: make -C tools/jpeg_test test

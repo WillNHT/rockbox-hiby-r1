@@ -80,6 +80,9 @@ enum pcm_mixer_channel
 #if defined(HAVE_HIBY_BLUETOOTH) && !defined(SIMULATOR)
     PCM_MIXER_CHAN_BTRX,    /* Bluetooth receive: a PC playing to us */
 #endif
+#ifdef HAVE_HIBY_BLUETOOTH
+    PCM_MIXER_CHAN_SYNC,    /* the metronome dual output is set by */
+#endif
     /* Add new channel indexes above this line */
     PCM_MIXER_NUM_CHANNELS,
 };

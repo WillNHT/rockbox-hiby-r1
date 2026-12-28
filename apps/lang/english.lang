@@ -21504,3 +21504,59 @@
     *: "Reset Main Menu"
   </voice>
 </phrase>
+<phrase>
+  id: LANG_BT_CALIBRATE
+  desc: Hiby Bluetooth: set the jack against the headset by a metronome
+  user: core
+  <source>
+    *: "Calibrate Dual Output"
+  </source>
+  <dest>
+    *: "Calibrate Dual Output"
+  </dest>
+  <voice>
+    *: "Calibrate Dual Output"
+  </voice>
+</phrase>
+<phrase>
+  id: LANG_BT_CALIBRATE_NEEDS
+  desc: Hiby Bluetooth: Calibrate Dual Output with one of the outputs missing
+  user: core
+  <source>
+    *: "Connect Bluetooth and plug in the wired output first"
+  </source>
+  <dest>
+    *: "Connect Bluetooth and plug in the wired output first"
+  </dest>
+  <voice>
+    *: "Connect Bluetooth and plug in the wired output first"
+  </voice>
+</phrase>
+<phrase>
+  id: LANG_BT_WIRED_LATER
+  desc: Hiby Bluetooth: Calibrate Dual Output, the jack now plays later than before
+  user: core
+  <source>
+    *: "wired later"
+  </source>
+  <dest>
+    *: "wired later"
+  </dest>
+  <voice>
+    *: "wired later"
+  </voice>
+</phrase>
+<phrase>
+  id: LANG_BT_WIRED_EARLIER
+  desc: Hiby Bluetooth: Calibrate Dual Output, the jack now plays earlier than before
+  user: core
+  <source>
+    *: "wired earlier"
+  </source>
+  <dest>
+    *: "wired earlier"
+  </dest>
+  <voice>
+    *: "wired earlier"
+  </voice>
+</phrase>

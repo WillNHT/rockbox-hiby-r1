@@ -1426,7 +1426,7 @@ const struct settings_list settings[] = {
                 NULL, NULL, NULL),
 #ifdef HAVE_HIBY_BLUETOOTH
     INT_SETTING(0, bt_wired_offset, LANG_BT_WIRED_OFFSET, 470,
-                "bluetooth wired offset", UNIT_MS, -500, 1000, 10,
+                "bluetooth wired offset", UNIT_MS, -500, 1000, 5,
                 NULL, NULL, NULL),
     INT_SETTING(0, bt_rx_duck, LANG_BT_RX_DUCK, 70,
                 "bluetooth receive duck", UNIT_PERCENT, 0, 100, 5,

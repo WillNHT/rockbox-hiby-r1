@@ -29,7 +29,6 @@
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <limits.h>
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
@@ -55,6 +54,8 @@
 #include "sound.h"
 #include "talk.h"
 #include "pcm.h"
+#include "pcm_mixer.h"
+#include "fixedpoint.h"
 #ifndef SIMULATOR
 #include "button-devinput.h"
 #endif
@@ -74,7 +75,7 @@
  * it posts a job and redraws from the state the worker publishes.
  *
  * The worker never calls into Rockbox. What has to happen on Rockbox's side
- * (switching the PCM, the headset's keys, its volume) is picked up by the
+ * (switching the PCM, the headset's keys) is picked up by the
  * button tick through bt_pending_event() and done in bt_sync() on whatever
  * thread is reading events, the way a headphone plug is. */
 
@@ -102,9 +103,7 @@ const char *hiby_pcm_get_bt_mac(void);
 bool hiby_pcm_mirror_active(void);
 bool hiby_pcm_bt_lost(void);
 /* hiby/hibylinux_codec.c */
-int hiby_bt_mixer_fds(struct pollfd *pfd, int max);
-int hiby_bt_mixer_remote_volume(struct pollfd *pfd, int n);
-void hiby_bt_mixer_close(void);
+void hiby_bt_mixer_full(void);
 /* hiby/bt-rx-hiby.c */
 void hiby_bt_rx_start(const char *mac);
 void hiby_bt_rx_stop(void);
@@ -178,7 +177,6 @@ static volatile int bt_link_gen;    /* the link changed, or wants routing again 
 static volatile bool bt_linked;
 static volatile bool bt_relink;     /* its PCM went: drop the link, find it again */
 static volatile int bt_input_node = -1;
-static volatile int bt_remote_vol = INT_MIN;
 static volatile bool bt_rx_on;      /* Receive Audio: bluealsa takes a2dp-sink too */
 static volatile bool bt_rx_linked;
 static volatile int bt_rx_gen;      /* the sender changed */
@@ -266,6 +264,13 @@ static FILE *bt_popen(const char *cmd)
     else if (strstr(cmd, "paired-devices") || strstr(cmd, "devices"))
     {
         bool paired_only = strstr(cmd, "aired") != NULL;
+        /* what goes on in the air meanwhile comes out as well, as
+           bluetoothctl 5.54 colours it */
+        n = snprintf(sim_out, sizeof(sim_out),
+                     "[\001\033[0;93m\002CHG\001\033[0m\002] Device 5C:F3:70:9A:BC:DE"
+                     " UUIDs: 0000fe9f-0000-1000-8000-00805f9b34fb\n"
+                     "[\001\033[0;92m\002NEW\001\033[0m\002] Device 6E:11:22:33:44:55"
+                     " 6E-11-22-33-44-55\n");
         for (i = 0; i < sizeof(sim_dev)/sizeof(sim_dev[0]); i++)
             if (sim_dev[i].paired || !paired_only)
                 n += snprintf(sim_out + n, sizeof(sim_out) - n, "Device %s %s\n",
@@ -329,7 +334,7 @@ static int bt_acl_count(void)
  * Rockbox for them, and once the audio buffer has filled the kernel can
  * refuse that (ENOMEM): Wi-Fi and Bluetooth then run nothing at all until
  * a restart. A vfork() child borrows our memory until it execs. The child
- * only calls dup2(), fcntl(), execl() and _exit(). */
+ * only calls dup2(), fcntl(), alarm(), execl() and _exit(). */
 static pid_t spawn_pid[1024];   /* by the fd hiby_popen() hands out */
 
 /* Debug toggle while Wi-Fi and Bluetooth are broken in v0.39.5, the first
@@ -350,16 +355,22 @@ static bool spawn_forks(void)
     return forks;
 }
 
-static pid_t hiby_spawn(const char *cmd, int fd, int to)
+/* in and out for its stdin and stdout, or -1. With secs it is killed when
+ * it takes longer (SIGALRM; an alarm outlives exec, not fork, so only what
+ * cmd execs): bluetoothctl waits for ever for a bluetoothd that is gone. */
+static pid_t hiby_spawn(const char *cmd, int in, int out, int secs)
 {
     pid_t pid = vfork();
 
     if (pid == 0)
     {
-        if (fd >= 0 && fd == to)
-            fcntl(fd, F_SETFD, 0);
-        else if (fd >= 0)
-            dup2(fd, to);
+        if (in == 0 || out == 1)
+            fcntl(in == 0 ? in : out, F_SETFD, 0);
+        if (in > 0)
+            dup2(in, 0);
+        if (out >= 0 && out != 1)
+            dup2(out, 1);
+        alarm(secs);
         execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
         _exit(127);
     }
@@ -390,11 +401,11 @@ int hiby_system(const char *cmd)
 
     if (spawn_forks())
         return system(cmd);
-    pid = hiby_spawn(cmd, -1, -1);
+    pid = hiby_spawn(cmd, -1, -1, 0);
     return pid < 0 ? -1 : hiby_wait(pid);
 }
 
-FILE *hiby_popen(const char *cmd, const char *mode)
+static FILE *spawn_popen(const char *cmd, const char *mode, int secs)
 {
     int p[2], mine, theirs;
     bool rd = mode[0] == 'r';
@@ -412,7 +423,7 @@ FILE *hiby_popen(const char *cmd, const char *mode)
     fcntl(mine, F_SETFD, FD_CLOEXEC);
     fcntl(theirs, F_SETFD, FD_CLOEXEC);
     if (mine >= (int)ARRAYLEN(spawn_pid)
-        || (pid = hiby_spawn(cmd, theirs, rd ? 1 : 0)) < 0)
+        || (pid = hiby_spawn(cmd, rd ? -1 : theirs, rd ? theirs : -1, secs)) < 0)
     {
         close(p[0]);
         close(p[1]);
@@ -430,6 +441,11 @@ FILE *hiby_popen(const char *cmd, const char *mode)
     return fp;
 }
 
+FILE *hiby_popen(const char *cmd, const char *mode)
+{
+    return spawn_popen(cmd, mode, 0);
+}
+
 int hiby_pclose(FILE *fp)
 {
     pid_t pid;
@@ -442,10 +458,38 @@ int hiby_pclose(FILE *fp)
     return hiby_wait(pid);
 }
 
-#define bt_popen(cmd) hiby_popen(cmd, "r")
+/* An interactive bluetoothctl that was told to go: two seconds for it */
+static void bt_reap(pid_t pid)
+{
+    for (int i = 0; i < 20; i++)
+    {
+        if (waitpid(pid, NULL, WNOHANG) != 0)
+            return;
+        usleep(100000);
+    }
+    hiby_debug_log("bt: bluetoothctl %d stuck, killed", (int)pid);
+    kill(pid, SIGKILL);
+    waitpid(pid, NULL, 0);
+}
+
+/* Longer than a command takes; a connect that does goes on without it */
+#define BT_CMD_SECS 10
+#define bt_popen(cmd) spawn_popen(cmd, "r", BT_CMD_SECS)
 #define bt_pclose hiby_pclose
-#define bt_scan_open() hiby_popen("bluetoothctl >/dev/null 2>&1", "w")
-#define bt_scan_close hiby_pclose
+#define bt_scan_open() hiby_popen("exec bluetoothctl >/dev/null 2>&1", "w")
+
+static void bt_scan_close(FILE *fp)
+{
+    pid_t pid = spawn_pid[fileno(fp)];
+
+    if (spawn_forks())
+    {
+        pclose(fp);
+        return;
+    }
+    fclose(fp);
+    bt_reap(pid);
+}
 
 /* One /sys/class/bluetooth/hci0:<handle> per link, audio or not: no fork.
  * Listed by hand: glob() needs glibc 2.27, newer than the player's, and
@@ -491,7 +535,7 @@ static bool bt_cmd(const char *cmd, const char *want)
 static bool bt_ctl(const char *verb, const char *mac, const char *want)
 {
     char cmd[96];
-    snprintf(cmd, sizeof(cmd), "bluetoothctl %s %s 2>&1", verb, mac ? mac : "");
+    snprintf(cmd, sizeof(cmd), "exec bluetoothctl %s %s 2>&1", verb, mac ? mac : "");
     return bt_cmd(cmd, want);
 }
 
@@ -627,12 +671,12 @@ static int bt_parse_devices(const char *cmd, struct bt_device *devs, int count,
         char *p = strstr(line, "Device ");
         struct bt_device *d;
 
-        char *name;
+        char *name, *tag = strchr(line, ']');
 
-        /* "[CHG] Device <mac> RSSI: ..." and the like are events; a [NEW]
-           one in the paired list made a stranger paired, and trusted */
-        if (!p || strstr(line, "[CHG]") || strstr(line, "[DEL]") || strstr(line, "[NEW]")
-            || strlen(p) < 7 + 17 || p[7 + 2] != ':')
+        /* "[CHG] Device <mac> RSSI: ..." and the like are events; one in
+           the paired list made a stranger paired, and trusted. The tag has
+           colour codes inside, so only its bracket is looked for */
+        if (!p || (tag && tag < p) || strlen(p) < 7 + 17 || p[7 + 2] != ':')
             continue;
         p += 7;
         name = p[17] ? p + 18 : p + 17;
@@ -673,10 +717,10 @@ static void bt_refresh_devices(void)
     int count, ntrust = 0;
 
     memset(devs, 0, sizeof(devs));  /* compared whole, padding too */
-    count = bt_parse_devices("out=$(bluetoothctl paired-devices 2>&1); case \"$out\" in "
-                             "*nvalid*) bluetoothctl devices Paired 2>/dev/null;; "
-                             "*) echo \"$out\";; esac", devs, 0, true);
-    count = bt_parse_devices("bluetoothctl devices 2>/dev/null", devs, count, false);
+    count = bt_parse_devices("exec bluetoothctl paired-devices 2>&1", devs, 0, true);
+    if (!count)
+        count = bt_parse_devices("exec bluetoothctl devices Paired 2>&1", devs, 0, true);
+    count = bt_parse_devices("exec bluetoothctl devices 2>/dev/null", devs, count, false);
     qsort(devs, count, sizeof(devs[0]), bt_device_cmp);
 
     pthread_mutex_lock(&bt_mtx);
@@ -712,7 +756,7 @@ static void bt_refresh_info(const char *mac)
     char *p, *save;
 
     bt_pcm_path(mac, path, sizeof(path), false);
-    snprintf(cmd, sizeof(cmd), "bluealsa-cli info '%s' 2>/dev/null", path);
+    snprintf(cmd, sizeof(cmd), "exec bluealsa-cli info '%s' 2>/dev/null", path);
     fp = bt_popen(cmd);
     while (fp && fgets(line, sizeof(line), fp))
     {
@@ -730,7 +774,7 @@ static void bt_refresh_info(const char *mac)
         bt_pclose(fp);
 
     /* "Battery Percentage: 0x50 (80)", where BlueZ knows it */
-    snprintf(cmd, sizeof(cmd), "bluetoothctl info %s 2>/dev/null", mac);
+    snprintf(cmd, sizeof(cmd), "exec bluetoothctl info %s 2>/dev/null", mac);
     fp = bt_popen(cmd);
     while (fp && fgets(line, sizeof(line), fp))
         if ((p = strstr(line, "Battery Percentage:")) && (p = strchr(p, '(')))
@@ -800,6 +844,9 @@ static void bt_set_link(const char *mac)
     {
         bt_save_last(mac);
         bt_refresh_info(mac);
+#ifndef SIMULATOR
+        hiby_bt_mixer_full();
+#endif
     }
 }
 
@@ -842,7 +889,7 @@ static void bt_rx_paths(const char *mac)
 
     if (bt.rx_name[0])
         return;
-    snprintf(cmd, sizeof(cmd), "bluetoothctl info %s 2>/dev/null", mac);
+    snprintf(cmd, sizeof(cmd), "exec bluetoothctl info %s 2>/dev/null", mac);
     fp = bt_popen(cmd);
     while (fp && fgets(line, sizeof(line), fp))
         if ((p = strstr(line, "Name: ")))
@@ -1004,9 +1051,9 @@ static bool bt_pair(const char *mac)
     int in[2], out[2];
     char buf[1024];
     size_t len = 0;
-    bool ok = false;
+    bool ok = false, again = false;
     pid_t pid;
-    int ms;
+    long end;
 
     if (pipe(in) < 0)
         return false;
@@ -1016,17 +1063,15 @@ static bool bt_pair(const char *mac)
         close(in[1]);
         return false;
     }
-    pid = fork();
-    if (pid == 0)
+    for (int i = 0; i < 2; i++)
     {
-        dup2(in[0], 0);
-        dup2(out[1], 1);
-        dup2(out[1], 2);
-        for (int fd = 3; fd < 256; fd++)
-            close(fd);
-        execlp("bluetoothctl", "bluetoothctl", (char *)NULL);
-        _exit(127);
+        fcntl(in[i], F_SETFD, FD_CLOEXEC);
+        fcntl(out[i], F_SETFD, FD_CLOEXEC);
     }
+    /* hiby_spawn(), as everything here: a fork() of all of Rockbox was
+       refused once it had played for a while, and nothing paired until a
+       restart */
+    pid = hiby_spawn("exec bluetoothctl 2>&1", in[0], out[1], 0);
     close(in[0]);
     close(out[1]);
     if (pid < 0)
@@ -1038,16 +1083,14 @@ static bool bt_pair(const char *mac)
 
     snprintf(buf, sizeof(buf), "agent DisplayYesNo\ndefault-agent\npair %s\n", mac);
     bt_say(in[1], buf);
-    for (ms = 0; ms < 30000; )
+    end = current_tick + 30*HZ;
+    while (TIME_BEFORE(current_tick, end))
     {
         struct pollfd pfd = { out[0], POLLIN, 0 };
         ssize_t n;
 
         if (poll(&pfd, 1, 500) <= 0)
-        {
-            ms += 500;
             continue;
-        }
         if (len >= sizeof(buf) - 1)
             len = 0;
         n = read(out[0], buf + len, sizeof(buf) - 1 - len);
@@ -1062,11 +1105,19 @@ static bool bt_pair(const char *mac)
             ok = true;
             break;
         }
-        if (strstr(buf, "Failed to pair") || strstr(buf, "not available"))
+        /* a headset can miss the first call */
+        if (!again && strstr(buf, "ConnectionAttemptFailed"))
+        {
+            again = true;
+            snprintf(buf, sizeof(buf), "pair %s\n", mac);
+            bt_say(in[1], buf);
+        }
+        else if (strstr(buf, "Failed to pair") || strstr(buf, "not available"))
             break;
-        if (strstr(buf, "PIN code"))
+        else if (strstr(buf, "PIN code"))
             bt_say(in[1], "0000\n");
-        else if (strstr(buf, "Confirm passkey"))
+        /* the whole prompt: the code can come in a later read */
+        else if (strstr(buf, "Confirm passkey") && strstr(buf, "(yes/no)"))
         {
             char *p = strstr(buf, "Confirm passkey") + 15;
             int wait;
@@ -1083,6 +1134,7 @@ static bool bt_pair(const char *mac)
             bt.passkey[0] = '\0';
             pthread_mutex_unlock(&bt_mtx);
             bt_changed();
+            end = current_tick + 30*HZ;
         }
         else if (strstr(buf, "(yes/no)"))
             bt_say(in[1], "yes\n");   /* authorize: the user picked it */
@@ -1093,13 +1145,7 @@ static bool bt_pair(const char *mac)
     bt_say(in[1], "quit\n");
     close(in[1]);
     close(out[0]);
-    for (ms = 0; ms < 2000 && waitpid(pid, NULL, WNOHANG) == 0; ms += 100)
-        usleep(100000);
-    if (ms >= 2000)
-    {
-        kill(pid, SIGKILL);
-        waitpid(pid, NULL, 0);
-    }
+    bt_reap(pid);
     return ok;
 }
 #endif
@@ -1148,7 +1194,10 @@ static void bt_connect(const char *mac, bool quiet)
         if (sender && !bt_rx_on)
             bt_set_receive(true);
         bt_ctl("trust", mac, NULL);
-        bt_ctl("connect", mac, "Connection successful");
+        /* a headset can miss the first call */
+        if (!bt_ctl("connect", mac, "Connection successful") && !quiet
+            && !bt_wait_sink(mac, sender, 2000))
+            bt_ctl("connect", mac, NULL);
         if (!bt_wait_sink(mac, sender, 8000))
         {
             if (!quiet)
@@ -1228,34 +1277,58 @@ static void bt_set_receive(bool on)
         bt_reconnect();
 }
 
+/* bluetoothd can still be settling: keep asking */
+static bool bt_radio_on(void)
+{
+    long end = current_tick + 15*HZ;
+
+    while (!bt_ctl("power", "on", "succeeded"))
+    {
+        if (TIME_AFTER(current_tick, end))
+            return false;
+        usleep(1000000);
+    }
+    return true;
+}
+
 static void bt_power_on(void)
 {
     FILE *fp;
     int i;
-    bool wifi = false;
+    bool on;
 
     bt_power = BT_STARTING;
     bt_changed();
+#ifndef SIMULATOR
+    bool wifi = false;
+
     /* the stock bootloader suspends the stack: services gone, driver out */
     if (access(BT_HCI, F_OK) != 0)
     {
-#ifndef SIMULATOR
         wifi = hiby_wifi_pause();
-#endif
-        /* not into our pipe: the daemons it starts would hold it open */
-        bt_cmd("/usr/bin/bt_resume >/dev/null 2>&1", NULL);
+        hiby_system("/usr/bin/bt_resume >/dev/null 2>&1");
     }
+#endif
     /* HiBy's bt_init brings the stack up at boot and leaves it off */
     for (i = 0; i < 30 && bt_cmd("pgrep -f '[b]t_init'", NULL); i++)
         usleep(1000000);
-    /* bluetoothd can still be settling: keep asking */
-    for (i = 0; i < 30 && !bt_ctl("power", "on", "succeeded"); i++)
-        usleep(1000000);
+    on = bt_radio_on();
 #ifndef SIMULATOR
+    if (!on)
+    {
+        /* bluetoothd hung or gone, or the radio wedged: the stack down and
+           up again, which used to take a restart of the player */
+        hiby_debug_log("bt: no answer, starting the stack again");
+        if (!wifi)
+            wifi = hiby_wifi_pause();
+        hiby_system("/usr/bin/bt_suspend >/dev/null 2>&1; "
+                    "/usr/bin/bt_resume >/dev/null 2>&1");
+        on = bt_radio_on();
+    }
     if (wifi)
         hiby_wifi_resume();
 #endif
-    if (i >= 30)
+    if (!on)
     {
         /* why, in the log */
         bt_cmd("{ rfkill list; hciconfig -a; ps | grep -E '[b]lue|[p]atchram|[d]bus'; "
@@ -1286,6 +1359,11 @@ static void bt_power_on(void)
     if (bt_rx_on)
         bt_restart_bluealsa(true);
     bt_reconnect();
+    /* strangers a build before this one trusted by mistake (see
+       bt_parse_devices()): bluetoothd keeps those, and lists them for ever */
+    bt_cmd("{ for m in $(bluetoothctl devices | sed -n 's/^Device \\([0-9A-F:]*\\) .*/\\1/p'); do "
+           "bluetoothctl info $m | grep -q 'Paired: no' && bluetoothctl remove $m; "
+           "done; } </dev/null >/dev/null 2>&1", NULL);
 }
 
 static void bt_power_off(void)
@@ -1402,6 +1480,11 @@ static void bt_poll_link(void)
     {
         struct bt_device *d = bt_find(bt.dev, bt.count, bt.link);
         bt_input_node = bt_find_input_node(d ? d->name : "");
+#ifndef SIMULATOR
+        /* AVRCP is up only now: one that was deaf to it at first */
+        if (bt_input_node >= 0)
+            hiby_bt_mixer_full();
+#endif
     }
     if (TIME_BEFORE(now, next_check))
         return;
@@ -1430,7 +1513,7 @@ static void bt_poll_link(void)
 
 static void *bt_worker(void *arg)
 {
-    struct pollfd pfd[5];
+    struct pollfd pfd;
     long next_refresh = 0, next_info = 0;
     FILE *scan = NULL;
     bool scan_rx = false;
@@ -1448,32 +1531,15 @@ static void *bt_worker(void *arg)
     {
         enum bt_job job;
         char mac[18], codec[BT_CODEC_LEN];
-        int n = 1, timeout;
+        int timeout;
         char c;
 
-        pfd[0].fd = bt_wake[0];
-        pfd[0].events = POLLIN;
-#ifndef SIMULATOR
-        if (bt_linked)
-            n += hiby_bt_mixer_fds(pfd + 1, 4);
-        else
-            hiby_bt_mixer_close();
-#endif
+        pfd.fd = bt_wake[0];
+        pfd.events = POLLIN;
         timeout = bt_power == BT_OFF ? -1 : bt.screen || bt_rx_linked ? 1000 : 3000;
-        if (poll(pfd, n, timeout) > 0)
-        {
-            if (pfd[0].revents & POLLIN)
-                while (read(bt_wake[0], &c, 1) == 1)
-                    ;
-#ifndef SIMULATOR
-            if (n > 1)
-            {
-                int vol = hiby_bt_mixer_remote_volume(pfd + 1, n - 1);
-                if (vol != INT_MIN)
-                    bt_remote_vol = vol;
-            }
-#endif
-        }
+        if (poll(&pfd, 1, timeout) > 0)
+            while (read(bt_wake[0], &c, 1) == 1)
+                ;
 
         pthread_mutex_lock(&bt_mtx);
         job = bt.job;
@@ -1515,17 +1581,23 @@ static void *bt_worker(void *arg)
              * hciconfig, which the next change of profile undoes, is the
              * fallback. 4/20: audio, a loudspeaker. */
             if (scan_rx)
-                bt_cmd("bluetoothctl discoverable-timeout 0 2>&1; "
-                       "bluetoothctl discoverable on 2>&1; "
-                       "hciconfig hci0 class 2>&1 | grep -q 'Class: 0x..04' || { "
+            {
+                bt_ctl("discoverable-timeout", "0", NULL);
+                bt_ctl("discoverable", "on", NULL);
+                bt_cmd("hciconfig hci0 class 2>&1 | grep -q 'Class: 0x..04' || { "
                        "btmgmt class 4 20 </dev/null >/dev/null 2>&1 & p=$!; "
                        "sleep 1; kill $p 2>/dev/null; "
                        "hciconfig hci0 class 2>&1 | grep -q 'Class: 0x..04' || "
                        "hciconfig hci0 class 0x240414 2>&1; }; "
                        "hciconfig hci0 class 2>&1", NULL);
+            }
 #endif
-            fputs(scan_rx ? "agent NoInputNoOutput\ndefault-agent\npairable on\n"
-                            "discoverable on\nscan on\n" : "scan on\n", scan);
+            if (scan_rx)
+                fputs("agent NoInputNoOutput\ndefault-agent\npairable on\n"
+                      "discoverable on\n", scan);
+            /* audio goes over classic Bluetooth: searching low energy too
+               lists every beacon, watch and light bulb around */
+            fputs("menu scan\ntransport bredr\nback\nscan on\n", scan);
             fflush(scan);
             bt.scan_since = current_tick;
         }
@@ -1817,7 +1889,7 @@ int bt_pending_event(void)
         return SYS_BT_UNPLUGGED;
     if ((bt_linked && bt_link_gen != bt_tried_gen)
         || (routed && bt_input_node != bt_input_attached)
-        || bt_remote_vol != INT_MIN || bt_rx_gen != bt_rx_synced_gen
+        || bt_rx_gen != bt_rx_synced_gen
         || hiby_bt_rx_stalled())
         return SYS_BT_PLUGGED;
     return 0;
@@ -1880,7 +1952,7 @@ static void bt_route(const char *mac)
     }
     bt_input_attached = -2;
     bt_offset_load(mac);
-    /* the headset's own level from the player's */
+    /* the headset and the jack both */
     sound_set_volume(global_status.volume);
     if (playing)
     {
@@ -1932,12 +2004,6 @@ void bt_sync(void)
         else
             button_remove_input_device(BT_REMOTE_INPUT_IDX);
         bt_input_attached = node;
-    }
-    if (bt_remote_vol != INT_MIN)
-    {
-        global_status.volume = bt_remote_vol;
-        bt_remote_vol = INT_MIN;
-        setvol();
     }
     if (bt_rx_gen != bt_rx_synced_gen || hiby_bt_rx_stalled())
     {
@@ -2103,7 +2169,8 @@ static const char *bt_device_state(const struct bt_device *d, char *buf, size_t 
 /* The Bluetooth screen: the switches and levels, and the devices, paired
  * and around, a page of their own */
 enum { ROW_POWER, ROW_RECEIVE, ROW_DEVICES, ROW_PAIRED, ROW_OTHER, ROW_DEVICE,
-       ROW_SEARCH, ROW_FORGET_ALL, ROW_OFFSET, ROW_DUAL_WIRED, ROW_RX_DUCK };
+       ROW_SEARCH, ROW_FORGET_ALL, ROW_OFFSET, ROW_CALIBRATE, ROW_DUAL_WIRED,
+       ROW_RX_DUCK };
 static struct { unsigned char kind, dev; } rows[BT_MAX_DEVICES + 8];
 static int nrows;
 static bool bt_found_other;
@@ -2124,6 +2191,7 @@ static void bt_build_rows(void)
             rows[nrows++].kind = ROW_DEVICES;
         }
         rows[nrows++].kind = ROW_OFFSET;
+        rows[nrows++].kind = ROW_CALIBRATE;
         rows[nrows++].kind = ROW_DUAL_WIRED;
         if (bt_rx_on)
             rows[nrows++].kind = ROW_RX_DUCK;
@@ -2199,6 +2267,8 @@ static const char *bt_row_name(int i, void *data, char *buf, size_t len)
             snprintf(buf, len, "%s: %d ms", S(LANG_BT_WIRED_OFFSET),
                      global_settings.bt_wired_offset);
             return buf;
+        case ROW_CALIBRATE:
+            return S(LANG_BT_CALIBRATE);
         case ROW_DUAL_WIRED:
             snprintf(buf, len, "%s: %d%%", S(LANG_BT_DUAL_WIRED),
                      global_settings.bt_dual_wired);
@@ -2232,6 +2302,7 @@ static enum themable_icons bt_row_icon(int i, void *data)
         case ROW_DUAL_WIRED:
         case ROW_RX_DUCK:
             return Icon_Menu_setting;
+        case ROW_CALIBRATE:
         case ROW_FORGET_ALL:
             return Icon_Menu_functioncall;
     }
@@ -2403,6 +2474,102 @@ static void bt_device_page(const char *mac)
     }
 }
 
+/* Dual output is set by ear: a metronome on both, 120 a minute in fours,
+ * and the jack moved until the two clicks are one. Beat one stands out: with
+ * all beats alike, half a second off would sound right too. */
+static struct
+{
+    long rate, pos;     /* pos: frames into the beat */
+    int beat;
+    int16_t buf[256*2];
+} click;
+
+static void click_more(const void **start, size_t *size)
+{
+    long len = click.rate / 25;     /* 40 ms, dying away */
+
+    for (unsigned i = 0; i < ARRAYLEN(click.buf); i += 2)
+    {
+        int v = 0;
+        if (click.pos < len)
+        {
+            long cosine, left = (len - click.pos) * 1024 / len;
+            uint32_t phase = (uint64_t)click.pos * (click.beat ? 1000 : 2000)
+                             * 0xffffffffu / click.rate;
+            v = (fp_sincos(phase, &cosine) >> 16) * left / 1024 * left / 1024
+                / (click.beat ? 4 : 2);
+        }
+        click.buf[i] = click.buf[i + 1] = v;
+        if (++click.pos >= click.rate / 2)
+        {
+            click.pos = 0;
+            click.beat = (click.beat + 1) % 4;
+        }
+    }
+    *start = click.buf;
+    *size = sizeof(click.buf);
+}
+
+/* On every change, too: a headset that went and came back stops the PCM */
+static void click_play(int value)
+{
+    (void)value;
+    if (pcm_is_playing()
+        && mixer_channel_status(PCM_MIXER_CHAN_SYNC) == CHANNEL_PLAYING)
+        return;
+    click.rate = mixer_get_frequency();
+    click.pos = click.beat = 0;
+    mixer_channel_set_amplitude(PCM_MIXER_CHAN_SYNC, MIX_AMP_UNITY);
+    mixer_channel_play_data(PCM_MIXER_CHAN_SYNC, click_more, NULL, 0);
+}
+
+static int calibrate_from;
+
+/* Which way it went, as + and - alone do not say */
+static const char *calibrate_str(char *buf, size_t len, int value, const char *unit)
+{
+    if (value == calibrate_from)
+        snprintf(buf, len, "%d %s", value, unit);
+    else
+        snprintf(buf, len, "%d %s: %s", value, unit,
+                 S(value > calibrate_from ? LANG_BT_WIRED_LATER : LANG_BT_WIRED_EARLIER));
+    return buf;
+}
+
+/* + holds the jack back more, - less, when it plays beside a headset */
+static void bt_offset_set(const char *title,
+                          const char *(*formatter)(char *, size_t, int, const char *),
+                          void (*changed)(int))
+{
+    set_int(title, "ms", UNIT_MS, &global_settings.bt_wired_offset, changed,
+            5, -500, 1000, formatter);
+    settings_save();
+#ifndef SIMULATOR
+    if (snap.link[0])   /* this headset's, from now on */
+        bt_offset_save(snap.link, global_settings.bt_wired_offset);
+#endif
+}
+
+static void bt_calibrate(void)
+{
+    int status = audio_status();
+    bool playing = (status & AUDIO_STATUS_PLAY) && !(status & AUDIO_STATUS_PAUSE);
+
+    if (!bt_linked || !headphones_inserted())
+    {
+        splash(HZ*2, ID2P(LANG_BT_CALIBRATE_NEEDS));
+        return;
+    }
+    if (playing)
+        audio_pause();
+    calibrate_from = global_settings.bt_wired_offset;
+    click_play(0);
+    bt_offset_set(S(LANG_BT_CALIBRATE), calibrate_str, click_play);
+    mixer_channel_stop(PCM_MIXER_CHAN_SYNC);
+    if (playing)
+        audio_resume();
+}
+
 /* The main page, or with devices set the devices page */
 static void bt_list(bool devices)
 {
@@ -2476,16 +2643,10 @@ static void bt_list(bool devices)
                 break;
             }
             case ROW_OFFSET:
-                /* + holds the jack back more, - less, when it plays
-                   beside a headset */
-                set_int(S(LANG_BT_WIRED_OFFSET), "ms", UNIT_MS,
-                        &global_settings.bt_wired_offset, NULL, 10, -500, 1000,
-                        NULL);
-                settings_save();
-#ifndef SIMULATOR
-                if (snap.link[0])   /* this headset's, from now on */
-                    bt_offset_save(snap.link, global_settings.bt_wired_offset);
-#endif
+                bt_offset_set(S(LANG_BT_WIRED_OFFSET), NULL, NULL);
+                break;
+            case ROW_CALIBRATE:
+                bt_calibrate();
                 break;
             case ROW_RX_DUCK:
                 set_int(S(LANG_BT_RX_DUCK), "%", UNIT_PERCENT,
