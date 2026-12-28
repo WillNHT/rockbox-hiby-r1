@@ -992,6 +992,10 @@ int bufopen(const char *file, off_t offset, enum data_type type,
         /* JPEG loading requires extra memory
          * TODO: don't add unncessary overhead for .bmp images! */
         size += JPEG_DECODE_OVERHEAD;
+        /* A progressive one also takes a reader for each of its scans and
+         * the coefficients of a row: 128 KiB more does for ten scans and
+         * 3000 px of width. */
+        size += 128 * 1024;
 #endif
        /* resize_on_load requires space for 1 line + 2 spare lines */
 #ifdef HAVE_LCD_COLOR

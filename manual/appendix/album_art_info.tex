@@ -18,9 +18,10 @@ theme}. For this feature to work, there are a few requirements.
 The image files must be in either BMP or JPEG format\opt{albumart}{, while embedded
 album art is currently limited to JPEG}.
 Rockbox does not support RLE-compressed BMP files, nor does it
-support progressive and multi-scan JPEG files.
-JPEG files must consist of a single scan with interleaved components, 
-as progressive and multi-scan images require much more memory to decode.
+support baseline JPEG files with more than one scan.
+\opt{lcd_color}{Progressive JPEG files are supported, except for album art
+embedded in Ogg files.}\nopt{lcd_color}{Progressive JPEG files are not
+supported, as they require much more memory to decode.}
 
 \section{Where to put album art}
 
