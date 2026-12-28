@@ -87,8 +87,8 @@ Memory: 3 bytes/px, allocated per layer at its own size. Snappy Animated is a
 full-screen backdrop (1.1 MB) plus small layers, roughly 1.5-2 MB in all,
 against today's 768 KB layer + 768 KB saved copy + 768 KB canvas pool +
 #117's 1.1 MB. Cost per frame is what has to be measured on the R1 first (see
-phase 1); the existing present stats (`HAVE_LCD_PRESENT_STATS`) already time
-copy and present.
+phase 1); the [display benchmark](display-benchmark.md) measures it, and what
+the panel and its driver do.
 
 ### 2. Skin tags that say what the author means
 
@@ -129,7 +129,8 @@ to `.wps` is a translation, not an emulation. Built last, on top of phases 1-2.
   golden for the same state. Closes the gap in pain 2.
 * **Timing in the simulator.** The simulator presents through the same
   double-buffered path with a fixed-rate vsync, so ordering bugs (row 7) show
-  there. CPU cost still needs the device: phase 1 measures it once.
+  there. CPU cost still needs the device: the
+  [display benchmark](display-benchmark.md) measures it once.
 
 ## Plan
 

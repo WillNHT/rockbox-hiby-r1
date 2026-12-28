@@ -15,6 +15,7 @@ are free.
 | Stick engine tests | `stick-tests` job | `make -C tools/stick_test test`, seconds |
 | Canvas engine tests | `stick-tests` job | `make -C tools/canvas_test test`, seconds |
 | JPEG decoder fuzz | `stick-tests` job | `make -C tools/jpeg_test test`, under a minute |
+| Framebuffer driver and display benchmark | `stick-tests` job | `make -C tools/display_test test`, seconds |
 | Device build | `build` job | cached toolchain, `rockbox.zip` as an artifact |
 | Look at the UI | `simulator` job | native build, driven by `tools/simctl`, screenshots as an artifact |
 | Review | `claude-code-review.yml` | runs on every PR |

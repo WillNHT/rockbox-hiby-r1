@@ -47,6 +47,8 @@ Grab a build from the [releases page](https://github.com/WillNHT/rockbox-hiby-r1
 * [Bluetooth](mods/bluetooth-hiby-x1600.md)
 * [Wi-Fi](mods/wifi.md)
 * [Battery charge limit](mods/battery-protection-hiby-x1600.md)
+* [Display benchmark](mods/display-benchmark.md) - what the panel, its driver and
+  the CPU can do, measured on the player.
 
 ## Contributing
 
