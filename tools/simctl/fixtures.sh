@@ -7,7 +7,8 @@
 # that break things are real ones: Vietnamese, fullwidth, brackets. The
 # audio is not theirs. Each track is a sine tone of the right length, so
 # nothing copyrighted is stored here or made here, and the library costs
-# the repository one text file.
+# the repository one text file. TONE is a pitch for all of them instead of
+# one each.
 set -eu
 OUT=${1:?usage: fixtures.sh simdisk}/Music
 TAB=$(printf '\t')
@@ -19,7 +20,7 @@ while IFS=$TAB read -r artist album track title secs; do
   dir="$OUT/$artist/$album"
   mkdir -p "$dir"
   # In the background: the tones are most of a simulator run otherwise.
-  ffmpeg -nostdin -loglevel error -y     -f lavfi -i "sine=frequency=$((220 + track * 40)):duration=$secs"     -ac 1 -c:a aac -b:a 24k     -metadata artist="$artist" -metadata album="$album"     -metadata title="$title" -metadata track="$track"     "$dir/$(printf '%02d' "$track") $title.m4a" &
+  ffmpeg -nostdin -loglevel error -y     -f lavfi -i "sine=frequency=${TONE:-$((220 + track * 40))}:duration=$secs"     -ac 1 -c:a aac -b:a 24k     -metadata artist="$artist" -metadata album="$album"     -metadata title="$title" -metadata track="$track"     "$dir/$(printf '%02d' "$track") $title.m4a" &
   # A generated picture per album, picked by its name: detail, gradients
   # and hard edges for blur, cover edges and text over art to act on,
   # which a flat colour hid. Generated, so nothing copyrighted.

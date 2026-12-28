@@ -9,6 +9,8 @@
 # shot that changed, and new/<theme>/ holding the shots of this run laid
 # out like the goldens. To accept a visual change, copy new/ over
 # tools/simctl/golden/ in the same PR, so review sees the pictures change.
+# SIMCTL is another simctl.sh to do it with, and MASKS a second masks.txt
+# for what moves differently there: the web preview has both.
 #
 # The wall clock starts at the same instant every run (faketime), so the
 # status bar clock is the same. Anything else that moves on its own - the
@@ -57,7 +59,7 @@ for cfg in "$ROOT"/themes/*.cfg; do
 
   RBSIM_CLOCK=1 TZ=UTC FAKETIME="@2026-01-01 12:00:00" FAKETIME_DONT_FAKE_MONOTONIC=1 \
     LD_PRELOAD=${FAKETIME_LIB:-} \
-    timeout 120 bash "$HERE/simctl.sh" /tmp/golden.txt "$OUT/new/$slug" >/dev/null ||
+    timeout 120 bash "${SIMCTL:-$HERE/simctl.sh}" /tmp/golden.txt "$OUT/new/$slug" >/dev/null ||
     { echo "golden: $slug: simulator run failed or hung"; fail=1; pkill -9 rockboxui || true; continue; }
 
   for shot in "$OUT/new/$slug"/*.png; do
@@ -71,7 +73,7 @@ for cfg in "$ROOT"/themes/*.cfg; do
     # Paint the moving parts out of both before comparing.
     draw=$(awk -v t="$slug" -v s="$s" \
       '$1==t && ($2==s || $2=="*") { printf "-draw \"rectangle %s %s\" ", $3, $4 }' \
-      "$HERE/golden/masks.txt")
+      "$HERE/golden/masks.txt" ${MASKS:+"$MASKS"})
     eval "$CONVERT \"$shot\" -fill magenta $draw \"$OUT/a.png\""
     eval "$CONVERT \"$gold\" -fill magenta $draw \"$OUT/b.png\""
     px=$($COMPARE -metric AE "$OUT/a.png" "$OUT/b.png" "$OUT/diff-$slug-$s.png" 2>&1 || true)

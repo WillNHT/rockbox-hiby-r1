@@ -1,0 +1,451 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>R1 preview</title>
+<meta name="claude:search" content="A working HiBy R1 music player running the Rockbox fork's own firmware, compiled for the browser. Touch the screen and press the five keys as on the device, change theme, size and sound, plug in USB. A player simulator or emulator for checking the interface before flashing it.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@500;600&display=swap">
+<style>
+:root {
+  color-scheme: light dark;
+  /* Snappy's own palette (themes/Snappy V2.cfg) */
+  --bg: light-dark(#f4f2ee, #0c0d0e);
+  --ink: light-dark(#0c0d0e, #f4f2ee);
+  --soft: light-dark(#5f5d58, #a3a19c);
+  --line: light-dark(#cfccc4, #34363a);
+  --on: #d9e021;
+  --screen: 312px;
+}
+:root[data-theme=light] { color-scheme: light }
+:root[data-theme=dark] { color-scheme: dark }
+* { box-sizing: border-box; min-width: 0 }
+body {
+  margin: 0; min-height: 100dvh; display: flex; flex-direction: column;
+  background: var(--bg); color: var(--ink);
+  font: 500 14px/1.45 "Geist Mono", ui-monospace, Menlo, monospace;
+}
+button, select { font: inherit; font-weight: 600; color: inherit; touch-action: manipulation }
+button { cursor: pointer; background: none; border: 1.5px solid var(--ink); border-radius: 8px; min-height: 44px; padding: 0 14px }
+:focus-visible { outline: 3px solid var(--on); outline-offset: 2px; box-shadow: 0 0 0 2px var(--ink) }
+
+claude-header { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 4px 12px 4px 16px }
+h1 { font-size: 16px; font-weight: 600; margin: 0; white-space: nowrap }
+#version { color: var(--soft); font-size: 13px; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+#open { border: 0; min-height: 36px }
+
+main { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 0 10px 14px }
+#player { position: relative }
+#body {
+  padding: 14px 14px 20px; border-radius: 34px; background: #0a0a0b;
+  box-shadow: 0 0 0 2px #1b1c1e, 0 0 0 5px #6c6e71, 0 0 0 6.5px #2a2b2d;
+}
+#glass { position: relative; width: var(--screen); aspect-ratio: 480 / 800; background: #000; overflow: hidden }
+canvas {
+  display: block; width: 100%; height: 100%; touch-action: none;
+  -webkit-touch-callout: none; user-select: none; -webkit-user-select: none;
+}
+#note {
+  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 14px; padding: 24px; text-align: center; color: #f4f2ee; pointer-events: none;
+}
+#note[hidden] { display: none }
+#bar { width: 70%; height: 6px; background: #34363a }
+#bar i { display: block; height: 100%; width: 0; background: var(--on) }
+
+/* Under the player on a phone, in the order they sit down its right side;
+   beside it where there is room, about where they are. */
+#keys { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; width: min(100%, 420px) }
+#keys button {
+  touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+  min-height: 52px; padding: 0 2px; font-size: 13px; line-height: 1.2;
+}
+#keys small { display: block; font-size: 13px; font-weight: 500; color: var(--soft) }
+#keys .down { background: var(--on); color: #0c0d0e }
+#keys .down small { color: #0c0d0e }
+
+#setup {
+  border: 0; margin: auto 0 0; width: 100%; max-width: 100%; padding: 18px 16px 24px;
+  background: var(--bg); color: var(--ink); border-top: 1.5px solid var(--ink);
+}
+#setup::backdrop { background: #0008 }
+#setup h2 { font-size: 16px; margin: 0; flex: 1 }
+.row { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line) }
+.row > label, .row > span { flex: 1 }
+.row small { display: block; font-size: 13px; color: var(--soft) }
+select { min-height: 44px; font-size: 16px; padding: 0 8px; border: 1.5px solid var(--ink); border-radius: 8px; background: var(--bg); max-width: 60% }
+[aria-pressed=true] { background: var(--on); color: #0c0d0e }
+#setup p { margin: 14px 0 0; color: var(--soft); max-width: 62ch }
+#setup a { color: inherit }
+
+@media (min-width: 760px) {
+  main { flex-direction: row; gap: 26px; align-items: center }
+  #keys { width: 128px; grid-template-columns: 1fr; align-self: center; margin-bottom: 14vh }
+  #keys [data-key=volup], #keys [data-key=next] { margin-top: 26px }
+  #setup { margin: auto; width: 460px; border: 1.5px solid var(--ink); border-radius: 14px; padding: 20px }
+}
+@media (prefers-reduced-motion: no-preference) { #bar i { transition: width .15s } }
+</style>
+</head>
+<body>
+<claude-header>
+  <h1>R1 preview</h1>
+  <span id="version">@VERSION@</span>
+  <button id="open" type="button">Setup</button>
+</claude-header>
+
+<main>
+  <div id="player"><div id="body"><div id="glass">
+    <canvas id="lcd" width="480" height="800" aria-label="The player's screen"></canvas>
+    <div id="note" role="status"><span id="says">Loading the firmware</span><div id="bar"><i></i></div></div>
+  </div></div></div>
+  <div id="keys">
+    <button type="button" data-key="power">Power</button>
+    <button type="button" data-key="volup">Vol +</button>
+    <button type="button" data-key="voldown">Vol −</button>
+    <button type="button" data-key="next">Prev <small>hold</small></button>
+    <button type="button" data-key="play">Next <small>hold</small></button>
+  </div>
+</main>
+
+<dialog id="setup" aria-labelledby="setup-title">
+  <div class="row"><h2 id="setup-title">Setup</h2><button id="close" type="button">Close</button></div>
+  <div class="row"><label for="theme">Theme<small>Starts the player again, on that theme alone</small></label>
+    <select id="theme"></select></div>
+  <div class="row" id="sizes"><span>Screen<small>Real is the size of the R1's, for judging touch</small></span>
+    <button type="button" data-size="fit">Fit</button><button type="button" data-size="real">Real</button></div>
+  <div class="row"><span>Sound<small>The sample library is one steady tone</small></span>
+    <button id="sound" type="button" aria-pressed="false">Off</button></div>
+  <div class="row"><span>USB cable</span><button id="usb" type="button" aria-pressed="false">Out</button></div>
+  <div class="row"><span>Card<small>What you change lasts until the page reloads</small></span>
+    <button id="reset" type="button">Reset</button></div>
+  <p>This is the firmware itself, version @VERSION@, built as the simulator is and compiled for the browser.
+    What it cannot show is the hardware: speed, audio out, Bluetooth, Wi-Fi, battery and the real touch panel still need an R1.</p>
+  <p>The music, books and radio are samples. <a href="https://github.com/WillNHT/rockbox-hiby-r1">Source on GitHub</a></p>
+</dialog>
+
+<script src="rockbox.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const DPI = 233;                      // LCD_DPI, firmware/export/config/hibyr1.h
+const BUNDLE_BYTES = @BYTES@;         // player.txt, as build.sh packed it
+const touch = matchMedia("(pointer: coarse)").matches;
+const ctx = $("lcd").getContext("2d", { alpha: false });
+
+let files, card;                      // as downloaded; as the player left it
+let M = null, screen, image, timer = 0, sound = null, playAt = 0, next = null;
+
+const prefs = (() => { try { return JSON.parse(localStorage.r1preview) || {}; } catch { return {}; } })();
+const save = () => { try { localStorage.r1preview = JSON.stringify(prefs); } catch {} };
+
+function say(text, part) {
+  $("note").hidden = !text;
+  $("says").textContent = text || "";
+  $("bar").hidden = part === undefined;
+  if (part !== undefined) $("bar").firstElementChild.style.width = 100 * Math.min(part, 1) + "%";
+}
+
+/* --- the download: tools/webpreview/pack.py's format --- */
+
+async function download() {
+  const reply = await fetch("player.txt");
+  if (!reply.ok) throw new Error("player.txt: " + reply.status);
+  const mb = n => (n / 1e6).toFixed(1);
+  let got = 0, rest = "";
+  const latin1 = new TextDecoder("latin1");
+  const bytes = reply.body.pipeThrough(new TransformStream({
+    transform(chunk, to) {
+      got += chunk.length;
+      say(`Loading the firmware, ${mb(Math.min(got, BUNDLE_BYTES))} of ${mb(BUNDLE_BYTES)} MB`, got / BUNDLE_BYTES);
+      rest += latin1.decode(chunk);
+      const s = atob(rest.slice(0, rest.length & ~3)), out = new Uint8Array(s.length);
+      rest = rest.slice(rest.length & ~3);
+      for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+      to.enqueue(out);
+    } }));
+  const raw = new Uint8Array(await new Response(bytes.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
+  const head = new DataView(raw.buffer).getUint32(0, true);
+  let at = 4 + head;
+  return new Map(JSON.parse(new TextDecoder().decode(raw.subarray(4, at)))
+    .map(([path, size]) => [path, raw.subarray(at, at += size)]));
+}
+
+/* --- the card --- */
+
+const text = s => new TextEncoder().encode(s);
+
+/* A listening log for For You to have something to say: two months of the
+ * sample library, some tracks liked better than others. apps/listens.c. */
+function sampleListens(paths) {
+  let seed = 7;
+  const dice = n => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) % n;
+  const day = 86400, now = Math.floor(Date.now() / 1000);
+  const lines = ["path\tstarted\tplayed_ms\tlength_ms\tended\tsource\tstation"];
+  for (let d = 60; d >= 0; d--)
+    for (let t = now - d * day - 3 * 3600, n = 4 + dice(9); n > 0; n--, t += 260) {
+      const i = Math.min(dice(paths.length), dice(paths.length)), whole = dice(5) > 0;
+      lines.push([paths[i], t, whole ? 210000 : 30000, 210000, whole ? "finished" : "skipped", "music", ""].join("\t"));
+    }
+  return text(lines.join("\n") + "\n");
+}
+
+function freshCard() {
+  card = new Map();
+  for (const [path, data] of files)
+    if (path.startsWith("card/")) card.set(path.slice(5), data);
+  card.set(".rockbox/listens.tsv", sampleListens([...card.keys()]
+    .filter(p => p.startsWith("Music/") && p.endsWith(".m4a")).map(p => "/" + p)));
+}
+
+/* A theme on its own, as golden.sh puts one on. */
+function setTheme(name) {
+  const cfg = card.get(".rockbox/themes/" + name + ".cfg");
+  if (cfg) card.set(".rockbox/config.cfg", cfg);
+}
+
+function readCard(dir = "/r1/simdisk", into = new Map()) {
+  for (const name of M.FS.readdir(dir)) {
+    if (name === "." || name === "..") continue;
+    const path = dir + "/" + name;
+    if (M.FS.isDir(M.FS.stat(path).mode)) readCard(path, into);
+    else into.set(path.slice(12), M.FS.readFile(path));
+  }
+  return into;
+}
+
+/* --- running it --- */
+
+async function boot() {
+  say("Starting");
+  const m = await createRockbox({
+    wasmBinary: files.get("rockbox.wasm"),
+    print() {}, printErr() {},
+    onAudio: play,
+    onOff() { setTimeout(poweredOff); },
+  });
+  for (const [path, data] of card) {
+    const file = "/r1/simdisk/" + path;
+    m.FS.mkdirTree(file.slice(0, file.lastIndexOf("/")));
+    m.FS.writeFile(file, data);
+  }
+  m.FS.chdir("/r1");
+  m._web_boot(0);
+  M = m;
+  const at = m._web_screen();
+  screen = new Uint8ClampedArray(m.HEAPU8.buffer, at, 480 * 800 * 4);
+  image = new ImageData(screen, 480, 800);
+  usb(false, true);
+  say("");
+  run();
+}
+
+const soon = new MessageChannel();
+let posted = false;
+soon.port1.onmessage = () => { posted = false; run(); };
+
+/* Chrome holds timers and messages back for the first 100 ms of a touch, all
+ * of a quick press. Frames still come, so they run the player while anything
+ * is held; and it is brought up to date before each touch or key it gets. */
+const holding = new Set();
+function held(what, down) {
+  run();
+  if (!down) { holding.delete(what); return; }
+  if (!holding.size) requestAnimationFrame(function frame() {
+    if (!holding.size) return;
+    run();
+    requestAnimationFrame(frame);
+  });
+  holding.add(what);
+}
+
+function run() {
+  clearTimeout(timer);
+  if (!M || document.hidden) return;
+  try {
+    M._web_slice(10);
+  } catch (e) {
+    console.error(e);
+    M = null;
+    say("The firmware crashed: " + e.message + ". Press Power to start again.");
+    return;
+  }
+  const rows = M._web_dirty();
+  if (rows) {
+    const top = rows >> 16, bottom = rows & 0xffff;
+    ctx.putImageData(image, 0, 0, 0, top, 480, bottom - top);
+  }
+  const lit = M._web_lit() > 0;
+  if (lit === !$("note").hidden) say(lit ? "" : next ? "Starting again" : "The screen is off. Press Power to wake it.");
+  const idle = M._web_idle();
+  if (idle <= 0) {
+    if (!posted) soon.port2.postMessage(0);
+    posted = true;
+  }
+  else timer = setTimeout(run, Math.min(Math.ceil(idle), 1000));
+}
+
+/* Out of sight the player is not running, so it is not later when you come
+ * back, and the backlight has not timed out. */
+let hiddenAt = 0;
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) { hiddenAt = performance.now(); sound?.suspend(); return; }
+  sound?.resume();
+  if (M && hiddenAt) M._web_skip(performance.now() - hiddenAt);
+  run();
+});
+
+function poweredOff() {
+  if (!M) return;
+  card = readCard();
+  M = null;
+  if (next) { next(); next = null; boot(); }
+  else say("The player is off. Press Power to start it.");
+}
+
+/* Shut down as the player would, so what it saves is on the card. */
+function restart(change) {
+  next = change;
+  if (M) M._web_quit();
+  else { change(); next = null; boot(); }
+}
+
+/* --- touch and keys --- */
+
+const lcd = $("lcd");
+let finger = null;
+function point(e, what) {
+  held(lcd, what !== 2);
+  const r = lcd.getBoundingClientRect();
+  const at = (v, from, size, max) => Math.max(0, Math.min(max - 1, Math.floor((v - from) / size * max)));
+  M?._web_touch(what, at(e.clientX, r.left, r.width, 480), at(e.clientY, r.top, r.height, 800));
+}
+lcd.addEventListener("pointerdown", e => {
+  if (finger !== null || e.button) return;
+  finger = e.pointerId;
+  lcd.setPointerCapture(finger);
+  point(e, 0);
+});
+lcd.addEventListener("pointermove", e => { if (e.pointerId === finger) point(e, 1); });
+for (const end of ["pointerup", "pointercancel"])
+  lcd.addEventListener(end, e => { if (e.pointerId === finger) { finger = null; point(e, 2); } });
+
+function key(name, down) {
+  held(name, down);
+  if (!M) { if (name === "power" && down && card) boot(); return; }
+  const p = M.stringToNewUTF8(name);
+  M._web_key(p, down ? 1 : 0);
+  M._free(p);
+}
+for (const b of document.querySelectorAll("[data-key]")) {
+  const set = down => {
+    if (down === b.classList.contains("down")) return;
+    b.classList.toggle("down", down);
+    key(b.dataset.key, down);
+  };
+  b.addEventListener("pointerdown", e => { b.setPointerCapture(e.pointerId); set(true); });
+  for (const end of ["pointerup", "pointercancel", "lostpointercapture"]) b.addEventListener(end, () => set(false));
+  b.addEventListener("keydown", e => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); e.stopPropagation(); set(true); } });
+  b.addEventListener("keyup", () => set(false));
+  b.addEventListener("blur", () => set(false));
+}
+const board = { Enter: "power", ArrowUp: "volup", ArrowDown: "voldown", ArrowLeft: "next", ArrowRight: "play" };
+for (const type of ["keydown", "keyup"])
+  document.addEventListener(type, e => {
+    const button = document.querySelector(`[data-key="${board[e.key]}"]`);
+    if (!button || $("setup").open || (e.target !== document.body && type === "keydown")) return;
+    e.preventDefault();
+    if (e.repeat) return;
+    button.classList.toggle("down", type === "keydown");
+    key(board[e.key], type === "keydown");
+  });
+document.addEventListener("contextmenu", e => { if (e.target.closest("#player, #keys")) e.preventDefault(); });
+
+/* --- sound: off until asked for, and heard a little after it is made --- */
+
+function play(pcm, frames, rate) {
+  if (!sound || sound.state !== "running") return;
+  const from = M.HEAP16.subarray(pcm >> 1, (pcm >> 1) + frames * 2);
+  const buffer = sound.createBuffer(2, frames, rate);
+  for (let c = 0; c < 2; c++) {
+    const to = buffer.getChannelData(c);
+    for (let i = 0; i < frames; i++) to[i] = from[i * 2 + c] / 32768;
+  }
+  const node = sound.createBufferSource();
+  node.buffer = buffer;
+  node.connect(sound.destination);
+  playAt = Math.max(playAt, sound.currentTime + 0.02);
+  node.start(playAt);
+  playAt += buffer.duration;
+}
+
+/* --- setup --- */
+
+function press(button, on, label) {
+  button.setAttribute("aria-pressed", on);
+  if (label) button.textContent = label;
+}
+$("open").onclick = () => $("setup").showModal();
+$("close").onclick = () => $("setup").close();
+$("setup").addEventListener("click", e => { if (e.target === $("setup")) $("setup").close(); });
+
+$("theme").onchange = () => {
+  prefs.theme = $("theme").value;
+  save();
+  restart(() => setTheme(prefs.theme));
+  $("setup").close();
+};
+$("reset").onclick = () => {
+  restart(() => { freshCard(); setTheme($("theme").value); });
+  $("setup").close();
+};
+$("sound").onclick = async () => {
+  if (sound) { sound.close(); sound = null; }
+  else { sound = new AudioContext(); playAt = 0; sound.resume().catch(() => {}); }
+  press($("sound"), !!sound, sound ? "On" : "Off");
+};
+let cable = false;
+function usb(to, only) {
+  if (cable !== to && !only) { key("usb", true); key("usb", false); }
+  cable = to;
+  press($("usb"), to, to ? "In" : "Out");
+}
+$("usb").onclick = () => { usb(!cable); $("setup").close(); };
+
+/* A phone's CSS inch is not 96px but what its maker chose. */
+const perInch = /iPhone/.test(navigator.userAgent) ? 153 : /iPad|Macintosh/.test(navigator.userAgent) ? 132 : 160;
+$("sizes").hidden = !touch;
+$("sizes").style.display = touch ? "" : "none";
+function fit() {
+  const wide = innerWidth >= 760;
+  const room = Math.min((innerHeight - (wide ? 110 : 172)) * 0.6, innerWidth - (wide ? 260 : 60));
+  const real = touch && prefs.size === "real";
+  document.documentElement.style.setProperty("--screen",
+    (real ? 480 / DPI * perInch : Math.max(200, Math.min(room, 480))) + "px");
+  for (const b of document.querySelectorAll("[data-size]")) press(b, (b.dataset.size === "real") === real);
+}
+for (const b of document.querySelectorAll("[data-size]"))
+  b.onclick = () => { prefs.size = b.dataset.size; save(); fit(); };
+addEventListener("resize", fit);
+fit();
+
+(async () => {
+  try {
+    say("Loading the firmware", 0);
+    files = await download();
+    freshCard();
+    const themes = [...card.keys()].map(p => /^\.rockbox\/themes\/(.*)\.cfg$/.exec(p)?.[1])
+      .filter(t => t && !/^rockbox_/.test(t)).sort();
+    $("theme").replaceChildren(...themes.map(t => new Option(t)));
+    $("theme").value = themes.includes(prefs.theme) ? prefs.theme : "Snappy V2";
+    setTheme($("theme").value);
+    await boot();
+  } catch (e) {
+    console.error(e);
+    say("The preview could not start: " + e.message);
+  }
+})();
+}
+</script>
+</body>
+</html>

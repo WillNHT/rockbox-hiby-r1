@@ -72,6 +72,7 @@ jobs:
     name: Detect functional changes
     outputs:
       functional: ${{ steps.detect.outputs.functional }}
+      preview: ${{ steps.detect.outputs.preview }}
     steps:
     - uses: actions/checkout@v7
       with:
@@ -92,6 +93,9 @@ jobs:
           echo "functional=true" >> "$GITHUB_OUTPUT"
           exit 0
         fi
+        # Not on the device, but the web preview is built from it.
+        git diff --quiet "$range" -- tools/webpreview ||
+          echo "preview=true" >> "$GITHUB_OUTPUT"
         files=$(sh tools/release/functional.sh "$range")
         if [ -n "$files" ]; then
           echo "functional=true" >> "$GITHUB_OUTPUT"
@@ -210,6 +214,53 @@ jobs:
       uses: actions/upload-artifact@v7
       with:
         name: simulator-shots
+        path: shots/
+
+  # The simulator again, as the web page docs/web-preview.md describes, and
+  # held to the same goldens: a change that breaks it, or that it would show
+  # differently, stops here. The page is the artifact.
+  web-preview:
+    needs: changes
+    if: needs.changes.outputs.functional == 'true' || needs.changes.outputs.preview == 'true'
+    # As above: the goldens want this release's ffmpeg.
+    runs-on: ubuntu-24.04
+    name: Hiby R1 web preview
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Install dependencies
+      timeout-minutes: 30
+      run: |
+        sudo apt-get -o Acquire::Retries=5 update
+        sudo apt-get -o Acquire::Retries=5 install -y build-essential zip gawk imagemagick ffmpeg
+
+    - name: Cache Emscripten
+      uses: actions/cache@v6
+      with:
+        path: ~/.cache/rockbox-emsdk
+        key: emsdk-${{ hashFiles('tools/webpreview/build.sh') }}
+
+    - name: Build the page
+      run: tools/webpreview/build.sh
+
+    - name: Golden images
+      run: |
+        SIMCTL=tools/webpreview/simctl.sh MASKS=tools/webpreview/masks.txt \
+        RBSIM_DIR=$PWD/build-web OUT=$PWD/shots \
+          bash tools/simctl/golden.sh
+
+    - name: Upload the page
+      if: always()
+      uses: actions/upload-artifact@v7
+      with:
+        name: web-preview
+        path: build-web/dist/
+
+    - name: Upload screenshots
+      if: failure()
+      uses: actions/upload-artifact@v7
+      with:
+        name: web-preview-shots
         path: shots/
 
   build:

@@ -1,0 +1,8 @@
+# What golden.sh paints out for the web build on top of golden/masks.txt.
+# It starts a track sooner than the simulator does, so the audio is a
+# little further on: the elapsed time and the meter of the playing WPS.
+Snappy-Animated shot06 30,610 270,683
+Snappy-V2 shot06 30,568 270,649
+Snappy-Animated shot06 30,772 70,792
+Snappy-Animated shot07 30,772 70,792
+Snappy-V2 shot07 30,772 70,792

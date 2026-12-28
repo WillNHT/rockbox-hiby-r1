@@ -1,0 +1,40 @@
+#!/bin/sh
+# What the makefiles are given for gcc by build.sh: clang for wasm.
+#
+# A shared object (codec, plugin) comes out as one relocatable object with
+# only its header visible (localize.py), and the simulator itself as a list
+# of what it is made of; build.sh links them all together at the end.
+here=$(cd "$(dirname "$0")" && pwd)
+llvm=$EMSDK/upstream/bin
+
+out= shared= prev= objs=
+for a in "$@"; do
+  [ "$prev" = -o ] && out=$a
+  case $a in
+    -shared) shared=1 ;;
+    -*) ;;
+    *.o|*.a) [ "$prev" = -o ] || objs="$objs $a" ;;
+    */thread-sdl.c) extra="-include $here/shim/thread-exit.h" ;;
+    # The simulator's battery empties in two minutes: a clock of its own.
+    */powermgmt-sim.c) extra=-Dcurrent_tick=web_battery_tick ;;
+  esac
+  prev=$a
+done
+
+case $out in
+  */rockboxui)
+    echo $objs > "$out.objects"
+    : > "$out"
+    exit ;;
+esac
+
+if [ -n "$shared" ]; then
+  name=$(basename "$out" .elf)
+  "$llvm/wasm-ld" -r -o "$out.tmp" "$WEB_MARKS/start.o" $objs "$WEB_MARKS/end.o" &&
+    python3 "$here/localize.py" "$out.tmp" "$(dirname "$out")/$name.module.o" "$name" &&
+    rm "$out.tmp" && echo "$name" > "$out"
+  exit
+fi
+
+exec "$llvm/clang" $EM_CFLAGS "$@" -O2 -g0 -fno-PIC -w \
+  -fvisibility=default -Dpthread_create=web_pthread_create $extra

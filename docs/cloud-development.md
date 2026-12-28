@@ -18,6 +18,7 @@ are free.
 | JPEG decoder fuzz | `stick-tests` job | `make -C tools/jpeg_test test`, under a minute |
 | Device build | `build` job | cached toolchain, `rockbox.zip` as an artifact |
 | Look at the UI | `simulator` job | native build, driven by `tools/simctl`, screenshots as an artifact |
+| Try the UI by hand | `web-preview` job | the simulator as a [web page](web-preview.md), held to the same goldens |
 | Review | `claude-code-review.yml` | runs on every PR |
 | Triage, upstream watch | `claude-triage.yml`, `upstream-tracking.yml` | on issue open / weekly |
 

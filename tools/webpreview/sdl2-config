@@ -1,0 +1,8 @@
+#!/bin/sh
+# Stands in for SDL's own while tools/configure looks for SDL.
+case "$1" in
+  --version) echo 2.0.0 ;;
+  --cflags) echo "-I$(cd "$(dirname "$0")" && pwd)/shim" ;;
+  --libs) ;;
+  *) exit 1 ;;
+esac

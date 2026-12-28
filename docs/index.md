@@ -54,6 +54,8 @@ Grab a build from the [releases page](https://github.com/WillNHT/rockbox-hiby-r1
   repo is worked on, by people and by Claude.
 * [Working without a development machine](cloud-development.md) - building, testing
   and taking screenshots on a runner.
+* [The web preview](web-preview.md) - the player's UI on a phone, from the same
+  source, to try before a flash.
 * [Test coverage](coverage.md) - what the tests reach, the ceiling they cannot pass,
   and why "100%" is not on offer.
 * [Upstream Rockbox docs](https://www.rockbox.org/wiki/) for anything this fork does not change.
