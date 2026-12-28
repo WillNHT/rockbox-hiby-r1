@@ -558,10 +558,10 @@ bool lcd_doublebuf_enabled(void);
  * says which rectangles were presented, when, and by which thread. */
 struct lcd_present_rec
 {
-    uint32_t start_us;              /* CLOCK_MONOTONIC, wraps */
-    uint32_t copy_us, blend_us;     /* blend is the part of copy in layers */
-    uint32_t flip_us;               /* vsync wait + pan ioctl */
-    uint32_t px;                    /* copied, replays included */
+    unsigned int start_us;          /* CLOCK_MONOTONIC, wraps */
+    unsigned int copy_us, blend_us; /* blend is the part of copy in layers */
+    unsigned int flip_us;           /* vsync wait + pan ioctl */
+    unsigned int px;                /* copied, replays included */
     unsigned int thread;
     short x, y, w, h;               /* as asked for, clipped */
 };
