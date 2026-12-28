@@ -42,6 +42,7 @@
 #include "yesno.h"
 #include "gui/list.h"
 #include "hiby_bluetooth.h"
+#include "hiby_report.h"
 #include "debuglog-linux.h"
 #include "power.h"
 #include "powermgmt.h"
@@ -537,6 +538,8 @@ static void wifi_line(const char *cmd, char *out, size_t len)
                     "0123456789.-_:/%~+=?&")] = '\0';
 }
 
+enum { REPORT_IDLE, REPORT_WANTED, REPORT_SENT, REPORT_FAILED };
+
 /* What wifi_update() came back with, said once the menu has drawn itself
  * again: said straight away, it sat on what the wait left behind. */
 static int wifi_msg;
@@ -602,6 +605,33 @@ static void wifi_update(void)
     }
     system("rm -rf " UPDATE_DIR " " UPDATE_ZIP "; sync");
     system_reboot();
+}
+
+/* What went wrong, in the user's words, and the logs with it. The worker
+ * sends it: here, waiting for the network would stop the music. */
+static volatile int report_state;
+
+static void wifi_report(void)
+{
+    char note[100] = "";
+
+    splash(HZ, ID2P(LANG_REPORT_NOTE));
+    if (kbd_input(note, sizeof(note), NULL) < 0)
+        return;
+    splash(0, ID2P(LANG_WAIT));
+    if (!hiby_report_save(note))
+    {
+        wifi_msg = LANG_REPORT_FAILED;
+        return;
+    }
+    wifi_msg = LANG_REPORT_SAVED;
+    if (wifi_state != 2 || !hiby_report_has_address())
+        return;
+    report_state = REPORT_WANTED;
+    for (int i = 0; i < 60 && report_state == REPORT_WANTED; i++)
+        sleep(HZ/2);
+    if (report_state == REPORT_SENT)
+        wifi_msg = LANG_REPORT_SENT;
 }
 
 static int wifi_ok_cancel(int action, struct gui_synclist *lists)
@@ -674,6 +704,12 @@ static void *wifi_worker(void *arg)
             if (patience < 120)
                 patience *= 2;
         }
+        /* reports that waited for a network, or one just asked for */
+        if (was != 2 && wifi_state == 2)
+            report_state = REPORT_WANTED;
+        if (report_state == REPORT_WANTED && wifi_state == 2 && ip[0] &&
+            !debuglog_held())
+            report_state = hiby_report_send() ? REPORT_SENT : REPORT_FAILED;
         /* memory every 5 minutes, to see what led up to a restart */
         if (++turns % 60 == 0)
         {
@@ -725,6 +761,7 @@ int hiby_wifi_menu(void)
         simplelist_addline("%s: %s", (const char *)str(LANG_WIFI_ADDRESS),
                            ip[0] ? ip : "-");
         simplelist_addline("%s", (const char *)str(LANG_WIFI_UPDATE));
+        simplelist_addline("%s", (const char *)str(LANG_REPORT));
         info.count = simplelist_get_line_count();
         simplelist_show_list(&info);
 
@@ -746,6 +783,8 @@ int hiby_wifi_menu(void)
             else
                 splash(HZ*2, ID2P(LANG_BT_DISCONNECTED));
         }
+        else if (info.selection == 4)
+            wifi_report();
         /* the address line: just re-show */
     }
     return 0;

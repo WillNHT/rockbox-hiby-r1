@@ -21560,3 +21560,73 @@
     *: "wired earlier"
   </voice>
 </phrase>
+<phrase>
+  id: LANG_REPORT
+  desc: Hiby Wi-Fi: send the logs of what went wrong
+  user: core
+  <source>
+    *: "Send Report"
+  </source>
+  <dest>
+    *: "Send Report"
+  </dest>
+  <voice>
+    *: "Send Report"
+  </voice>
+</phrase>
+<phrase>
+  id: LANG_REPORT_NOTE
+  desc: Hiby Wi-Fi: Send Report, before the keyboard opens
+  user: core
+  <source>
+    *: "What went wrong?"
+  </source>
+  <dest>
+    *: "What went wrong?"
+  </dest>
+  <voice>
+    *: "What went wrong?"
+  </voice>
+</phrase>
+<phrase>
+  id: LANG_REPORT_SENT
+  desc: Hiby Wi-Fi: Send Report
+  user: core
+  <source>
+    *: "Report sent"
+  </source>
+  <dest>
+    *: "Report sent"
+  </dest>
+  <voice>
+    *: "Report sent"
+  </voice>
+</phrase>
+<phrase>
+  id: LANG_REPORT_SAVED
+  desc: Hiby Wi-Fi: Send Report, with no network or nowhere to send it yet
+  user: core
+  <source>
+    *: "Report saved on the card, not sent yet"
+  </source>
+  <dest>
+    *: "Report saved on the card, not sent yet"
+  </dest>
+  <voice>
+    *: "Report saved on the card, not sent yet"
+  </voice>
+</phrase>
+<phrase>
+  id: LANG_REPORT_FAILED
+  desc: Hiby Wi-Fi: Send Report
+  user: core
+  <source>
+    *: "Report could not be saved"
+  </source>
+  <dest>
+    *: "Report could not be saved"
+  </dest>
+  <voice>
+    *: "Report could not be saved"
+  </voice>
+</phrase>

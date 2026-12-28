@@ -46,6 +46,8 @@ Grab a build from the [releases page](https://github.com/WillNHT/rockbox-hiby-r1
 * [Bootloader changes](mods/hiby-bootloader-changes.md)
 * [Bluetooth](mods/bluetooth-hiby-x1600.md)
 * [Wi-Fi](mods/wifi.md)
+* [Logs and reports](mods/reports.md) - what the player writes down, and sending it over
+  Wi-Fi.
 * [Battery charge limit](mods/battery-protection-hiby-x1600.md)
 
 ## Contributing

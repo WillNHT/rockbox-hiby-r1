@@ -33,6 +33,9 @@ jobs:
     # Dual output: the jack kept in step with a Bluetooth headset.
     - name: Run the Bluetooth sync tests
       run: make -C tools/bt_test test
+    # The debug log, the crash trail and the report made of them.
+    - name: Run the log and report tests
+      run: make -C tools/log_test test
     # The cover decoder against damaged files, under the sanitizers.
     - name: Run the JPEG decoder fuzz suite
       run: make -C tools/jpeg_test test
@@ -328,6 +331,17 @@ jobs:
       with:
         name: ${{matrix.name}}.zip
         path: build/bootloader*
+
+    # What turns the addresses in this build's crash.log into function
+    # names (docs/mods/reports.md); the .elf files on the card are stripped.
+    - name: Upload symbols
+      uses: actions/upload-artifact@v7
+      if: matrix.type != 'B'
+      with:
+        name: ${{matrix.name}} symbols
+        path: |
+          build/rockbox.elf
+          build/lib/rbcodec/codecs/*.elf
 
     - name: Upload debug files
       if: github.event.inputs.upload_debug
