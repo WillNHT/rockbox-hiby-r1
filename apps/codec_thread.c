@@ -37,6 +37,9 @@
 /* Define LOGF_ENABLE to enable logf output in this file */
 /*#define LOGF_ENABLE*/
 #include "logf.h"
+#ifdef HAVE_DEBUGLOG
+#include "debuglog-linux.h"
+#endif
 
 /* macros to enable logf for queues
    logging on SYS_TIMEOUT can be disabled */
@@ -466,6 +469,10 @@ static void load_codec(const struct codec_load_info *ev_data)
         return;
     }
 
+#ifdef HAVE_DEBUGLOG
+    hiby_debug_log("codec: load %s", get_codec_string(data.afmt));
+#endif
+
     trigger_cpu_boost();
 
     if (!encoder)
@@ -497,6 +504,9 @@ static void load_codec(const struct codec_load_info *ev_data)
         return;
     }
 
+#ifdef HAVE_DEBUGLOG
+    hiby_debug_log("codec: load failed %d", status);
+#endif
     /* Failed - get rid of it */
     unload_codec();
 }
@@ -533,6 +543,10 @@ static void run_codec(void)
     }
 
     status = codec_run_proc();
+#ifdef HAVE_DEBUGLOG
+    if (status < CODEC_OK)
+        hiby_debug_log("codec: stopped with %d", status);
+#endif
 
     if (!encoder)
     {

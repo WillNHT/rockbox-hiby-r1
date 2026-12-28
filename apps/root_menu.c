@@ -78,6 +78,9 @@
 #include "plugin.h"
 #include "disk.h"
 #include "gui/transition.h"
+#ifdef HAVE_DEBUGLOG
+#include "debuglog-linux.h"
+#endif
 
 struct root_items {
     int (*function)(void* param);
@@ -113,6 +116,11 @@ static void rootmenu_track_changed_callback(unsigned short id, void* param)
     (void)id;
     struct mp3entry *id3 = ((struct track_event *)param)->id3;
     strmemccpy(current_track_path, id3->path, MAX_PATH);
+#ifdef HAVE_DEBUGLOG
+    hiby_debug_log("play: %s %lu Hz %u kbps %s",
+                   get_codec_string(id3->codectype), id3->frequency,
+                   id3->bitrate, id3->path);
+#endif
 }
 static int browser(void* param)
 {

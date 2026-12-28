@@ -96,6 +96,9 @@
 #define LOGF_ENABLE
 #endif
 #include "logf.h"
+#ifdef HAVE_DEBUGLOG
+#include "debuglog-linux.h"
+#endif
 
 /* Macros to enable logf for queues
    logging on SYS_TIMEOUT can be disabled */
@@ -2198,6 +2201,10 @@ static int audio_load_track(void)
         if (!path)
             break;
 
+#ifdef HAVE_DEBUGLOG
+        /* ahead of its tags and cover, which may be what brings it down */
+        debuglog_crumb("track: %s", path);
+#endif
         /* Test for broken playlists by probing for the files */
         if (file_exists(path))
         {

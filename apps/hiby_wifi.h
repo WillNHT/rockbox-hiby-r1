@@ -3,6 +3,12 @@
 
 #include <stdbool.h>
 
+/* curl with TLS GitHub accepts, shipped in the zip (tools/rbcurl): the
+ * player's busybox wget fails the handshake, and checks no certificate. Run
+ * from /tmp, where it can be executable. */
+#define HIBY_CURL_SETUP "cp " PIVOT_ROOT ROCKBOX_DIR "/lib/curl /tmp/rbcurl && chmod +x /tmp/rbcurl"
+#define HIBY_CURL      "/tmp/rbcurl -sS --cacert " PIVOT_ROOT ROCKBOX_DIR "/lib/cacert.pem "
+
 int hiby_wifi_menu(void);
 /* Starts the worker that keeps the state below, and brings Wi-Fi back up
  * if it was on when the player was last switched off */

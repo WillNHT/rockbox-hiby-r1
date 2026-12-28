@@ -42,6 +42,9 @@
 #include "yesno.h"
 #include "gui/list.h"
 #include "hiby_bluetooth.h"
+#include "debuglog-linux.h"
+#include "power.h"
+#include "powermgmt.h"
 
 /* every command here runs while Rockbox is at its largest: see hiby_spawn() */
 #define popen  hiby_popen
@@ -73,11 +76,7 @@
 #define UPDATE_URL     PIVOT_ROOT ROCKBOX_DIR "/update.url"
 #define UPDATE_ZIP     PIVOT_ROOT ROCKBOX_DIR "/update.zip"
 #define UPDATE_DIR     PIVOT_ROOT "/.rockbox-update"
-/* curl with TLS GitHub accepts, shipped in the zip (tools/rbcurl): the
- * player's busybox wget fails the handshake. Run from /tmp, where it can
- * be executable. */
-#define UPDATE_CURL    "/tmp/rbcurl"
-#define UPDATE_GET     UPDATE_CURL " -sSfL --cacert " PIVOT_ROOT ROCKBOX_DIR "/lib/cacert.pem "
+#define UPDATE_GET     HIBY_CURL "-fL "
 
 struct wifi_net
 {
@@ -268,7 +267,7 @@ static bool wifi_answers(void)
  * Bluetooth did to the chip, with the seconds since boot */
 static void wifi_debug(const char *cmd)
 {
-    char line[200];
+    char line[256];
     FILE *fp = popen(cmd, "r");
 
     while (fp && fgets(line, sizeof(line), fp))
@@ -549,7 +548,7 @@ static void wifi_update(void)
 
     tag[0] = sum[0] = '\0';
     splash(0, ID2P(LANG_WAIT));
-    system("cp " PIVOT_ROOT ROCKBOX_DIR "/lib/curl " UPDATE_CURL " && chmod +x " UPDATE_CURL);
+    system(HIBY_CURL_SETUP);
     wifi_line("head -n 1 " UPDATE_URL " 2>/dev/null", url, sizeof(url));
     if (url[0])
         /* its second line, if there is one: the sha256 the zip must have */
@@ -559,9 +558,8 @@ static void wifi_update(void)
         /* releases/latest redirects to releases/tag/<version>. What was
          * asked and answered goes to the card: a player that cannot reach
          * GitHub says why there, not only "failed". */
-        wifi_line("{ date; " UPDATE_CURL " --version; cat /etc/resolv.conf; route -n; "
-                  UPDATE_GET "-I -m 15 " UPDATE_RELEASES "/latest || "
-                  "wget -S --spider -T 15 " UPDATE_RELEASES "/latest; } > " WIFI_LOG " 2>&1; "
+        wifi_line("{ date; " HIBY_CURL "--version; cat /etc/resolv.conf; route -n; "
+                  UPDATE_GET "-I -m 15 " UPDATE_RELEASES "/latest; } > " WIFI_LOG " 2>&1; "
                   "sed -n 's|.*/releases/tag/||p' " WIFI_LOG " | head -n 1",
                   tag, sizeof(tag));
         if (!tag[0])
@@ -585,8 +583,8 @@ static void wifi_update(void)
     /* the codecs are about to be replaced */
     audio_stop();
     splash(0, ID2P(LANG_WIFI_DOWNLOADING));
-    snprintf(cmd, sizeof(cmd), "{ " UPDATE_GET "-m 900 -o " UPDATE_ZIP " '%s' || wget -T 30 -O "
-             UPDATE_ZIP " '%s'; } >> " WIFI_LOG " 2>&1%s%s%s", url, url,
+    snprintf(cmd, sizeof(cmd), UPDATE_GET "-m 900 -o " UPDATE_ZIP " '%s' >> "
+             WIFI_LOG " 2>&1%s%s%s", url,
              sum[0] ? " && [ \"$(sha256sum < " UPDATE_ZIP " | cut -c1-64)\" = \"" : "",
              sum, sum[0] ? "\" ]" : "");
     /* unpacked beside the install and moved in file by file: a download cut
@@ -650,8 +648,9 @@ static void *wifi_worker(void *arg)
         /* off costs one access() a turn; on, one wpa_cli */
         wifi_state = !wifi_is_on() ? 0 : wifi_status(ssid, ip) ? 2 : 1;
         if (was != wifi_state)
-            hiby_debug_log("wifi %ld: state %d -> %d %s", current_tick / HZ,
-                           was, wifi_state, ssid);
+            /* not which network: these lines get pasted into issues */
+            hiby_debug_log("wifi %ld: state %d -> %d", current_tick / HZ,
+                           was, wifi_state);
         unjoined = wifi_state == 1 ? unjoined + 1 : 0;
         if ((was == 2 && wifi_state != 2) || unjoined == 12)
             /* the network went, or a minute on has joined nothing (v0.39.5
@@ -677,8 +676,12 @@ static void *wifi_worker(void *arg)
         }
         /* memory every 5 minutes, to see what led up to a restart */
         if (++turns % 60 == 0)
+        {
             wifi_debug("grep -E '^(MemFree|Cached):' /proc/meminfo; "
                        "grep -E '^(VmRSS|Threads):' /proc/$PPID/status");
+            hiby_debug_log("battery %d%% %d mV%s", battery_level(),
+                           battery_voltage(), charger_inserted() ? ", charging" : "");
+        }
         usleep(5000000);
     }
     return NULL;

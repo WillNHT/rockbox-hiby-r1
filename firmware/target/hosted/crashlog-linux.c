@@ -31,8 +31,14 @@
 #include <execinfo.h>
 #include <fcntl.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
+#include "config.h"
+#include "version.h"
 #include "crashlog-linux.h"
+#ifdef HAVE_DEBUGLOG
+#include "debuglog-linux.h"
+#endif
 
 static char crashlog_path[256];
 
@@ -86,6 +92,29 @@ static void put_dec(int fd, long v)
     put_str(fd, buf + i);
 }
 
+/* Which build it was, when, and what led up to it: the addresses mean nothing
+ * without the first.
+ * time() and clock_gettime() are safe in a signal handler, localtime() is
+ * not, so the time is seconds since 1970. */
+static void put_when(int fd)
+{
+    struct timespec up;
+
+    clock_gettime(CLOCK_MONOTONIC, &up);
+    put_str(fd, "\nversion ");
+    put_str(fd, rbversion);
+    put_str(fd, ", time ");
+    put_dec(fd, time(NULL));
+    put_str(fd, ", up ");
+    put_dec(fd, up.tv_sec);
+    put_str(fd, " s\n");
+#ifdef HAVE_DEBUGLOG
+    /* ahead of the backtrace, which can fault itself and end it here */
+    debuglog_crashed(fd);
+    fsync(fd);
+#endif
+}
+
 void crashlog_write(int sig, unsigned long pc, void *addr)
 {
     if (!crashlog_path[0])
@@ -104,7 +133,8 @@ void crashlog_write(int sig, unsigned long pc, void *addr)
     put_hex(fd, pc);
     put_str(fd, " addr ");
     put_hex(fd, (unsigned long)addr);
-    put_str(fd, "\nbacktrace:\n");
+    put_when(fd);
+    put_str(fd, "backtrace:\n");
 
     void *frames[64];
     int count = backtrace(frames, sizeof(frames) / sizeof(frames[0]));
@@ -128,7 +158,8 @@ void crashlog_panic(const char *msg)
 
     put_str(fd, "=== panic: ");
     put_str(fd, msg);
-    put_str(fd, "\nbacktrace:\n");
+    put_when(fd);
+    put_str(fd, "backtrace:\n");
 
     void *frames[64];
     int count = backtrace(frames, sizeof(frames) / sizeof(frames[0]));

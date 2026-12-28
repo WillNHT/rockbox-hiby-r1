@@ -26,6 +26,11 @@
 #define HAVE_SHUTDOWN_WATCHDOG
 #endif
 
+/* Keep a log on the card and a trail for the crash log (debuglog-linux.c) */
+#if !defined(SIMULATOR) && !defined(BOOTLOADER)
+#define HAVE_DEBUGLOG
+#endif
+
 #ifdef HAVE_LCD_COLOR
 /* define this if you want album art for this target */
 #define HAVE_ALBUMART

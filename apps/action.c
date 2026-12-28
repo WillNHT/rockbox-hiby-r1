@@ -64,6 +64,9 @@
 
 /*#define LOGF_ENABLE*/
 #include "logf.h"
+#ifdef HAVE_DEBUGLOG
+#include "debuglog-linux.h"
+#endif
 
 #define REPEAT_WINDOW_TICKS HZ/4
 #define ACTION_FILTER_TICKS HZ/2 /* timeout between filtered actions SL/BL */
@@ -1481,6 +1484,17 @@ void action_wait_for_release(void)
     button_clear_pressed();
 }
 
+#ifdef HAVE_DEBUGLOG
+static void log_action(int context, int action)
+{
+    /* moves on the keyboard spell out what was typed, passwords too */
+    int screen = context & ~(ALLOW_SOFTLOCK | CONTEXT_REMOTE);
+    if (action > ACTION_REDRAW && screen != CONTEXT_KEYBOARD
+        && screen != CONTEXT_MORSE_INPUT)
+        debuglog_action(screen, action);
+}
+#endif
+
 int get_action(int context, int timeout)
 {
     action_cur_t current;
@@ -1497,6 +1511,9 @@ int get_action(int context, int timeout)
 
     action = do_backlight(&action_last, &current, action);
 
+#ifdef HAVE_DEBUGLOG
+    log_action(context, action);
+#endif
     return action;
 }
 
@@ -1596,6 +1613,9 @@ int get_custom_action(int context,int timeout,
 
     action = do_backlight(&action_last, &current, action);
 
+#ifdef HAVE_DEBUGLOG
+    log_action(context, action);
+#endif
     return action;
 }
 

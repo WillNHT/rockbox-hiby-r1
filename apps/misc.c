@@ -99,6 +99,9 @@
 #if defined(HAVE_HIBY_BLUETOOTH)
 #include "hiby_bluetooth.h"
 #endif
+#ifdef HAVE_DEBUGLOG
+#include "debuglog-linux.h"
+#endif
 
 #ifdef HAVE_TOUCHSCREEN
 #include "stick_glue.h"
@@ -1942,9 +1945,37 @@ static enum current_activity
         current_activity[MAX_ACTIVITY_DEPTH] = {ACTIVITY_UNKNOWN};
 static int current_activity_top = 0;
 
+#ifdef HAVE_DEBUGLOG
+/* a PC has the card from here on, or no longer has it */
+static void log_activity(void)
+{
+    static const char * const names[] = {
+        "unknown", "main menu", "wps", "recording", "fm", "playlist viewer",
+        "settings", "files", "database", "plugin browser", "quickscreen",
+        "pitch", "option", "playlists", "plugin", "context menu", "system",
+        "time", "bookmarks", "shortcuts", "id3", "usb", "cuesheet",
+        "screensaver",
+    };
+    enum current_activity top = get_current_activity();
+    bool usb = false;
+
+    for (int i = 0; i < current_activity_top; i++)
+        usb |= current_activity[i] == ACTIVITY_USBSCREEN;
+    if (!usb)
+        debuglog_hold(false);
+    hiby_debug_log("screen: %s",
+                   (unsigned)top < ARRAYLEN(names) ? names[top] : "?");
+    if (usb)
+        debuglog_hold(true);
+}
+#endif
+
 static void push_current_activity_refresh(enum current_activity screen, bool refresh)
 {
     current_activity[current_activity_top++] = screen;
+#ifdef HAVE_DEBUGLOG
+    log_activity();
+#endif
     FOR_NB_SCREENS(i)
     {
         skinlist_set_cfg(i, NULL);
@@ -1962,6 +1993,9 @@ static void push_current_activity_refresh(enum current_activity screen, bool ref
 static void pop_current_activity_refresh(bool refresh)
 {
     current_activity_top--;
+#ifdef HAVE_DEBUGLOG
+    log_activity();
+#endif
     FOR_NB_SCREENS(i)
     {
         skinlist_set_cfg(i, NULL);
