@@ -11,7 +11,7 @@ Everything is under **Settings → Bluetooth**, laid out like a phone's (Setting
 *   **Paired Devices** - select one to connect. What a device is doing comes before its name, so a long name cannot push it off the row: `Pairing...`, `Connecting...`, `Connected 80%:` when the headset reports its battery. Select a connected one, or long-press any paired device, for its page.
 *   **Other Devices** - found while the screen is open (`Searching...`). Select one to pair and connect; the search pauses while it does. A device that shows a code asks you to confirm it; one that wants a PIN gets `0000`. Only classic Bluetooth is searched, which is what audio uses: beacons, watches and the like are not listed.
 *   **Forget All Devices** - at the bottom of the Devices page.
-*   **Wired Sync Offset**, **Wired Level**, and **Music Ducking** while receiving - on the main page.
+*   **Wired Sync Offset**, **Calibrate Dual Output**, **Wired Level**, and **Music Ducking** while receiving - on the main page.
 
 ![The Bluetooth screen](screenshots/bluetooth-screen.png)
 ![A connected headset's page](screenshots/bluetooth-device.png)
@@ -25,6 +25,19 @@ Headset buttons work as media keys. Earbuds put back in the case and taken out a
 **Volume:** the player's volume moves the headset and the jack alike, dB for dB: the top of its range is all the headset has, the bottom is silence. The player turns the audio down before it sends it, so it works on headsets that take no volume from a player (they used to play at full level). Each time a headset connects its own volume is put at its top; its own volume buttons then turn down the headset alone, and no longer move the player's volume.
 
 **Dual output** (the jack playing beside a headset): **Wired Level** sets the jack against the headset, 0-100%, the volume moving both. It is also on the quickscreen, Playback → Bluetooth → Bluetooth Mix, down.
+
+### Calibrating dual output
+
+A headset plays later than the player can tell, each model by its own amount, so the jack is held back to match. **Calibrate Dual Output** sets by how much, by ear:
+
+1.  Connect the headset, plug in the wired output, and select it. The music pauses and both play a metronome, 120 beats a minute in fours, beat one higher and louder.
+2.  Give it a few seconds, then move the value until the two clicks are one. The row says which way it went: `wired later` or `wired earlier` than when you started. Go in steps of 5 ms; a change is heard within a second.
+3.  Check that beat one falls together too. If the beats line up but the high clicks do not, it is a whole beat (500 ms) or more off.
+4.  Select to keep it, or go back to leave it as it was. The music carries on.
+
+The value is **Wired Sync Offset**, and each headset keeps its own.
+
+![Calibrate Dual Output](screenshots/bluetooth-calibrate.png)
 
 ## How it behaves
 

@@ -54,6 +54,8 @@
 #include "sound.h"
 #include "talk.h"
 #include "pcm.h"
+#include "pcm_mixer.h"
+#include "fixedpoint.h"
 #ifndef SIMULATOR
 #include "button-devinput.h"
 #endif
@@ -2167,7 +2169,8 @@ static const char *bt_device_state(const struct bt_device *d, char *buf, size_t 
 /* The Bluetooth screen: the switches and levels, and the devices, paired
  * and around, a page of their own */
 enum { ROW_POWER, ROW_RECEIVE, ROW_DEVICES, ROW_PAIRED, ROW_OTHER, ROW_DEVICE,
-       ROW_SEARCH, ROW_FORGET_ALL, ROW_OFFSET, ROW_DUAL_WIRED, ROW_RX_DUCK };
+       ROW_SEARCH, ROW_FORGET_ALL, ROW_OFFSET, ROW_CALIBRATE, ROW_DUAL_WIRED,
+       ROW_RX_DUCK };
 static struct { unsigned char kind, dev; } rows[BT_MAX_DEVICES + 8];
 static int nrows;
 static bool bt_found_other;
@@ -2188,6 +2191,7 @@ static void bt_build_rows(void)
             rows[nrows++].kind = ROW_DEVICES;
         }
         rows[nrows++].kind = ROW_OFFSET;
+        rows[nrows++].kind = ROW_CALIBRATE;
         rows[nrows++].kind = ROW_DUAL_WIRED;
         if (bt_rx_on)
             rows[nrows++].kind = ROW_RX_DUCK;
@@ -2263,6 +2267,8 @@ static const char *bt_row_name(int i, void *data, char *buf, size_t len)
             snprintf(buf, len, "%s: %d ms", S(LANG_BT_WIRED_OFFSET),
                      global_settings.bt_wired_offset);
             return buf;
+        case ROW_CALIBRATE:
+            return S(LANG_BT_CALIBRATE);
         case ROW_DUAL_WIRED:
             snprintf(buf, len, "%s: %d%%", S(LANG_BT_DUAL_WIRED),
                      global_settings.bt_dual_wired);
@@ -2296,6 +2302,7 @@ static enum themable_icons bt_row_icon(int i, void *data)
         case ROW_DUAL_WIRED:
         case ROW_RX_DUCK:
             return Icon_Menu_setting;
+        case ROW_CALIBRATE:
         case ROW_FORGET_ALL:
             return Icon_Menu_functioncall;
     }
@@ -2467,6 +2474,102 @@ static void bt_device_page(const char *mac)
     }
 }
 
+/* Dual output is set by ear: a metronome on both, 120 a minute in fours,
+ * and the jack moved until the two clicks are one. Beat one stands out: with
+ * all beats alike, half a second off would sound right too. */
+static struct
+{
+    long rate, pos;     /* pos: frames into the beat */
+    int beat;
+    int16_t buf[256*2];
+} click;
+
+static void click_more(const void **start, size_t *size)
+{
+    long len = click.rate / 25;     /* 40 ms, dying away */
+
+    for (unsigned i = 0; i < ARRAYLEN(click.buf); i += 2)
+    {
+        int v = 0;
+        if (click.pos < len)
+        {
+            long cosine, left = (len - click.pos) * 1024 / len;
+            uint32_t phase = (uint64_t)click.pos * (click.beat ? 1000 : 2000)
+                             * 0xffffffffu / click.rate;
+            v = (fp_sincos(phase, &cosine) >> 16) * left / 1024 * left / 1024
+                / (click.beat ? 4 : 2);
+        }
+        click.buf[i] = click.buf[i + 1] = v;
+        if (++click.pos >= click.rate / 2)
+        {
+            click.pos = 0;
+            click.beat = (click.beat + 1) % 4;
+        }
+    }
+    *start = click.buf;
+    *size = sizeof(click.buf);
+}
+
+/* On every change, too: a headset that went and came back stops the PCM */
+static void click_play(int value)
+{
+    (void)value;
+    if (pcm_is_playing()
+        && mixer_channel_status(PCM_MIXER_CHAN_SYNC) == CHANNEL_PLAYING)
+        return;
+    click.rate = mixer_get_frequency();
+    click.pos = click.beat = 0;
+    mixer_channel_set_amplitude(PCM_MIXER_CHAN_SYNC, MIX_AMP_UNITY);
+    mixer_channel_play_data(PCM_MIXER_CHAN_SYNC, click_more, NULL, 0);
+}
+
+static int calibrate_from;
+
+/* Which way it went, as + and - alone do not say */
+static const char *calibrate_str(char *buf, size_t len, int value, const char *unit)
+{
+    if (value == calibrate_from)
+        snprintf(buf, len, "%d %s", value, unit);
+    else
+        snprintf(buf, len, "%d %s: %s", value, unit,
+                 S(value > calibrate_from ? LANG_BT_WIRED_LATER : LANG_BT_WIRED_EARLIER));
+    return buf;
+}
+
+/* + holds the jack back more, - less, when it plays beside a headset */
+static void bt_offset_set(const char *title,
+                          const char *(*formatter)(char *, size_t, int, const char *),
+                          void (*changed)(int))
+{
+    set_int(title, "ms", UNIT_MS, &global_settings.bt_wired_offset, changed,
+            5, -500, 1000, formatter);
+    settings_save();
+#ifndef SIMULATOR
+    if (snap.link[0])   /* this headset's, from now on */
+        bt_offset_save(snap.link, global_settings.bt_wired_offset);
+#endif
+}
+
+static void bt_calibrate(void)
+{
+    int status = audio_status();
+    bool playing = (status & AUDIO_STATUS_PLAY) && !(status & AUDIO_STATUS_PAUSE);
+
+    if (!bt_linked || !headphones_inserted())
+    {
+        splash(HZ*2, ID2P(LANG_BT_CALIBRATE_NEEDS));
+        return;
+    }
+    if (playing)
+        audio_pause();
+    calibrate_from = global_settings.bt_wired_offset;
+    click_play(0);
+    bt_offset_set(S(LANG_BT_CALIBRATE), calibrate_str, click_play);
+    mixer_channel_stop(PCM_MIXER_CHAN_SYNC);
+    if (playing)
+        audio_resume();
+}
+
 /* The main page, or with devices set the devices page */
 static void bt_list(bool devices)
 {
@@ -2540,16 +2643,10 @@ static void bt_list(bool devices)
                 break;
             }
             case ROW_OFFSET:
-                /* + holds the jack back more, - less, when it plays
-                   beside a headset */
-                set_int(S(LANG_BT_WIRED_OFFSET), "ms", UNIT_MS,
-                        &global_settings.bt_wired_offset, NULL, 10, -500, 1000,
-                        NULL);
-                settings_save();
-#ifndef SIMULATOR
-                if (snap.link[0])   /* this headset's, from now on */
-                    bt_offset_save(snap.link, global_settings.bt_wired_offset);
-#endif
+                bt_offset_set(S(LANG_BT_WIRED_OFFSET), NULL, NULL);
+                break;
+            case ROW_CALIBRATE:
+                bt_calibrate();
                 break;
             case ROW_RX_DUCK:
                 set_int(S(LANG_BT_RX_DUCK), "%", UNIT_PERCENT,

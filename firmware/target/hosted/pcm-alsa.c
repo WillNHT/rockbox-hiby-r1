@@ -115,27 +115,25 @@ static void pcm_pump_locked(snd_pcm_t *handle);
 #include "button.h" /* headphones_inserted() */
 #include "settings.h" /* bt_wired_offset */
 
+#include "pcm-mirror-sync.h"
+
 /* Dual output: while Bluetooth plays and something is in the jack, the same
  * frames also go to the jack, held back by as much as Bluetooth is so both
  * play in step. bluealsa's snd_pcm_delay() already counts its own queue,
- * the codec and the delay the headset reports, so that is the target.
- * The two clocks are not locked: a small drift is taken up by skipping or
- * repeating one frame per period, a large one (the target moved) by padding
- * with silence or leaving frames out. Bluetooth sets the pace. */
+ * the codec and the delay the headset reports, so that is the target; what
+ * the headset adds unreported is bt_wired_offset, set by ear. The two
+ * clocks are not locked: pcm-mirror-sync.h decides what to add or leave
+ * out. Bluetooth sets the pace. */
 #define HIBY_MIRROR_DEVICE "plughw:0,0"
 /* pcm_sampr is unsigned long: everything here is signed and goes negative */
 #define HIBY_SAMPR         ((snd_pcm_sframes_t)pcm_sampr)
-#define HIBY_MIRROR_SLACK  (HIBY_SAMPR / 50)  /* +-20 ms, averaged, before nudging */
-/* past 150 ms the target really moved (start, seek, offset): jump. Below
-   that it is noise - the jack is fed a Bluetooth period (46 ms and up) at a
-   time, so one reading swings by that much - and only the average counts */
-#define HIBY_MIRROR_JUMP   (HIBY_SAMPR * 3 / 20)
 void hiby_debug_log(const char *format, ...);
 
 static snd_pcm_t *hiby_mirror = NULL;
 static long hiby_mirror_retry;
-static snd_pcm_sframes_t hiby_bt_delay;       /* smoothed bluealsa delay */
-static snd_pcm_sframes_t hiby_mirror_err;     /* smoothed jack - target */
+static bool hiby_mirror_empty;                /* just opened, or ran dry */
+static struct mirror_sync hiby_mirror_sync;
+static snd_pcm_sframes_t hiby_bt_delay;       /* bluealsa's, as last read */
 
 /* The headset's volume. HiBy starts bluealsa with --a2dp-volume: it scales
  * nothing and asks the headset to turn itself down, and one that does not
@@ -165,18 +163,6 @@ static const sample_t *hiby_pcm_out_frames(void)
         out[2*i + 1] = (int64_t)frames[2*i + 1] * r >> 16;
     }
     return out;
-}
-
-static snd_pcm_sframes_t hiby_pcm_mirror_target(void)
-{
-    snd_pcm_sframes_t d, t;
-    if (snd_pcm_delay(handle, &d) == 0)
-        hiby_bt_delay += (d - hiby_bt_delay) / 16;
-    /* bt_wired_offset: the user's trim for what the headset adds unreported */
-    t = hiby_bt_delay
-        + (snd_pcm_sframes_t)global_settings.bt_wired_offset * HIBY_SAMPR / 1000;
-    /* the jack is fed a period at a time: with less queued it runs dry */
-    return t < 2 * period_size ? 2 * period_size : t;
 }
 
 bool hiby_pcm_mirror_active(void)
@@ -251,15 +237,35 @@ static void hiby_pcm_mirror_open(void)
     if (snd_pcm_sw_params_current(hiby_mirror, sw) == 0
         && snd_pcm_sw_params_set_start_threshold(hiby_mirror, sw, 1) == 0)
         snd_pcm_sw_params(hiby_mirror, sw);
-    if (snd_pcm_delay(handle, &hiby_bt_delay) < 0)
-        hiby_bt_delay = 0;
-    hiby_mirror_err = 0;
-    hiby_pcm_mirror_pad(hiby_pcm_mirror_target() - period_size);
+    hiby_mirror_empty = true;
 }
 
-static void hiby_pcm_mirror_write(sample_t *buf, snd_pcm_uframes_t count)
+/* A period, with nudge single frames repeated (+) or skipped (-), spread
+ * over it: one at a time is not heard */
+static int hiby_pcm_mirror_frames(const sample_t *buf, snd_pcm_sframes_t count,
+                                  int nudge)
 {
-    snd_pcm_sframes_t delay, target, diff;
+    int err = 0;
+
+    for (int parts = nudge ? abs(nudge) : 1; parts > 0 && err >= 0; parts--)
+    {
+        snd_pcm_sframes_t n = count / parts;
+        err = snd_pcm_writei(hiby_mirror, buf, nudge < 0 ? n - 1 : n);
+        if (err >= 0 && nudge > 0)
+            err = snd_pcm_writei(hiby_mirror, buf + (n - 1) * channels, 1);
+        buf += n * channels;
+        count -= n;
+    }
+    return err;
+}
+
+static void hiby_pcm_mirror_write(sample_t *buf, snd_pcm_sframes_t count)
+{
+    static long next_log;
+    snd_pcm_sframes_t delay, jack = 0;
+    long trim = (long)global_settings.bt_wired_offset * HIBY_SAMPR / 1000;
+    long move;
+    int nudge;
 
     if (!hiby_pcm_bt_active() || !headphones_inserted())
     {
@@ -269,7 +275,7 @@ static void hiby_pcm_mirror_write(sample_t *buf, snd_pcm_uframes_t count)
     /* bt_dual_wired: the jack against the headset, the volume moving both.
        The headset has had this period: scaled in place. */
     if (global_settings.bt_dual_wired < 100)
-        for (snd_pcm_uframes_t i = 0; i < count * channels; i++)
+        for (snd_pcm_sframes_t i = 0; i < count * channels; i++)
             buf[i] = (int64_t)buf[i] * global_settings.bt_dual_wired / 100;
     if (!hiby_mirror)
     {
@@ -280,48 +286,46 @@ static void hiby_pcm_mirror_write(sample_t *buf, snd_pcm_uframes_t count)
             return;
     }
 
-    target = hiby_pcm_mirror_target();
-    if (snd_pcm_delay(hiby_mirror, &delay) < 0)
+    /* read together: what makes one late makes the other late, too */
+    if (snd_pcm_delay(handle, &delay) == 0)
+        hiby_bt_delay = delay;
+    if (!hiby_mirror_empty && snd_pcm_delay(hiby_mirror, &jack) < 0)
     {
         snd_pcm_prepare(hiby_mirror);
-        delay = 0;
+        hiby_mirror_empty = true;
+    }
+    if (hiby_mirror_empty)
+    {
+        hiby_mirror_empty = false;
+        jack = 0;
+        mirror_sync_start(&hiby_mirror_sync, hiby_bt_delay, count, trim);
+    }
+    move = mirror_sync_step(&hiby_mirror_sync, hiby_bt_delay, jack, count, trim,
+                            HIBY_SAMPR, &nudge);
+    if (TIME_AFTER(current_tick, next_log))
+    {
+        next_log = current_tick + 10*HZ;
+        hiby_debug_log("pcm: jack %ld ms queued, headset %ld ms, trim %d ms, "
+                       "move %ld, nudge %d", jack * 1000 / HIBY_SAMPR,
+                       hiby_bt_delay * 1000 / HIBY_SAMPR,
+                       global_settings.bt_wired_offset, move, nudge);
     }
 
-    /* compared as it will be once this period is in, like the target */
-    diff = target - delay - (snd_pcm_sframes_t)count;
-    if (diff > HIBY_MIRROR_JUMP || diff < -HIBY_MIRROR_JUMP)
-        hiby_mirror_err = 0;
+    /* the start of the period is left out rather than the queue rewound,
+       which the plug device does not honour */
+    if (move > 0)
+        hiby_pcm_mirror_pad(move);
     else
     {
-        hiby_mirror_err += (diff - hiby_mirror_err) / 8;
-        diff = hiby_mirror_err;
-    }
-    if (diff > HIBY_MIRROR_JUMP)
-        hiby_pcm_mirror_pad(diff);
-    else if (diff < -HIBY_MIRROR_JUMP)
-    {
-        /* jack far behind: leave frames out rather than rewind, which the
-           plug device does not honour */
-        snd_pcm_uframes_t skip = -diff < (snd_pcm_sframes_t)count
-                                 ? (snd_pcm_uframes_t)-diff : count;
-        buf += skip * channels;
-        count -= skip;
+        buf -= move * channels;
+        count += move;
         if (count == 0)
             return;
     }
-    else if (diff < -HIBY_MIRROR_SLACK)
-        count--;    /* jack too far behind: skip one frame */
-
-    if (snd_pcm_writei(hiby_mirror, buf, count) == -EPIPE)
+    if (hiby_pcm_mirror_frames(buf, count, nudge) == -EPIPE)
     {
         snd_pcm_prepare(hiby_mirror);
-        hiby_pcm_mirror_pad(target - (snd_pcm_sframes_t)count);
-        snd_pcm_writei(hiby_mirror, buf, count);
-    }
-    else if (diff > HIBY_MIRROR_SLACK && diff <= HIBY_MIRROR_JUMP)
-    {
-        /* jack too far ahead: repeat the last frame */
-        snd_pcm_writei(hiby_mirror, buf + (count - 1) * channels, 1);
+        hiby_mirror_empty = true;   /* filled up again next time */
     }
 }
 #endif
