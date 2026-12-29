@@ -139,15 +139,15 @@ def rx_views(band_y):
 %%Vt(0)
 %%al%%?Bs<STOPPED|PLAYING|PAUSED>
 #
-%%Vl(rxtitle,30,300,-30,70,5)
+%%Vl(rxtitle,30,244,-30,240,4)
 %%Vt(0)
-%%al%%s%%?Bt<%%Bt|%%Bn>
+%%Bb
 #
-%%Vl(rxartist,30,380,-30,40,3)
+%%Vl(rxartist,30,492,-30,40,3)
 %%Vt(0)
 %%al%%s%%?Ba<%%Ba|>
 #
-%%Vl(rxalbum,30,426,-30,30,2)
+%%Vl(rxalbum,30,536,-30,30,2)
 %%Vt(0)
 %%al%%s%%?Bl<%%Bl|>
 #
@@ -454,7 +454,9 @@ def animated(radio=False):
     # transparent viewport in the skin language to put it in. %Vt(0) is
     # that viewport, so the special case is gone and the bar is one thing
     # in one place whether or not the track has artwork.
-    o.append("%Vd(volbar)" + ("" if radio else "%Vd(plname)"))
+    o.append("%Vd(volbar)")
+    if not radio:
+        o.append(mine % "%Vd(plname)")
     if radio:
         # The dot is a mono bitmap, not a drawn rectangle: a viewport whose
         # lines carry neither text nor a bitmap has no lines to render, and

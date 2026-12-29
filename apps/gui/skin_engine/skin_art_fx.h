@@ -57,6 +57,10 @@ void skin_art_fx_prepare(struct gui_wps *gwps);
  * own, or NULL. */
 fb_data *skin_art_backdrop_buffer(void);
 
+/* True once after that picture was taken away: it is still in the gaps
+ * between the viewports, which nothing else clears. */
+bool skin_art_backdrop_left(void);
+
 #else
 static inline bool skin_art_backdrop(struct gui_wps *g, struct viewport *v,
                                      int x, int y, int w, int h,
@@ -79,6 +83,7 @@ static inline void skin_art_note_cover(struct gui_wps *g, struct viewport *v)
 { (void)g; (void)v; }
 static inline void skin_art_fx_prepare(struct gui_wps *g) { (void)g; }
 static inline fb_data *skin_art_backdrop_buffer(void) { return NULL; }
+static inline bool skin_art_backdrop_left(void) { return false; }
 #endif
 
 #endif /* _SKIN_ART_FX_H_ */

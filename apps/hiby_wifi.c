@@ -91,12 +91,29 @@ static struct wifi_net wifi_nets[WIFI_MAX_NETS];
 static int wifi_net_count;
 /* For %WF: 0 off, 1 on, 2 joined. Kept by wifi_worker(). */
 static volatile int wifi_state;
+/* The network and address wifi_status() last saw, for the menu: asking
+ * wpa_cli there stopped the screen, and all of Rockbox, until it answered */
+static char wifi_ssid[WIFI_SSID_LEN], wifi_ip[16];
+static volatile int wifi_gen;   /* bumped when they, or wifi_state, change */
+static pthread_mutex_t wifi_info = PTHREAD_MUTEX_INITIALIZER;
 /* The menu and the worker both bring the radio up */
 static pthread_mutex_t wifi_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static bool wifi_is_on(void)
 {
     return access(WIFI_CTRL, F_OK) == 0;
+}
+
+static void wifi_note(const char *ssid, const char *ip)
+{
+    pthread_mutex_lock(&wifi_info);
+    if (strcmp(wifi_ssid, ssid) || strcmp(wifi_ip, ip))
+    {
+        snprintf(wifi_ssid, sizeof(wifi_ssid), "%s", ssid);
+        snprintf(wifi_ip, sizeof(wifi_ip), "%s", ip);
+        wifi_gen++;
+    }
+    pthread_mutex_unlock(&wifi_info);
 }
 
 /* Name and address of the joined network; false (and both empty) if none */
@@ -123,6 +140,7 @@ static bool wifi_status(char *ssid, char *ip)
     pclose(fp);
     if (!joined)
         ssid[0] = ip[0] = '\0';
+    wifi_note(ssid, ip);
     return joined;
 }
 
@@ -229,6 +247,7 @@ static void wifi_off(void)
         sleep(HZ/10);
     pthread_mutex_unlock(&wifi_lock);
     wifi_state = 0;
+    wifi_note("", "");
 }
 
 /* HiBy's bt_resume brings up the radio chip Wi-Fi shares with Bluetooth
@@ -678,9 +697,33 @@ static void wifi_report(void)
         report_state = REPORT_IDLE;
 }
 
+static int wifi_shown;          /* the wifi_gen the menu's lines are from */
+
+static void wifi_menu_lines(void)
+{
+    simplelist_reset_lines();
+    pthread_mutex_lock(&wifi_info);
+    wifi_shown = wifi_gen;
+    simplelist_addline("%s: %s", (const char *)str(LANG_WIFI),
+                       (const char *)str(wifi_is_on() ? LANG_ON : LANG_OFF));
+    simplelist_addline("%s: %s", (const char *)str(LANG_WIFI_NETWORK),
+                       wifi_ssid[0] ? wifi_ssid
+                                    : (const char *)str(LANG_BT_DISCONNECTED));
+    simplelist_addline("%s: %s", (const char *)str(LANG_WIFI_ADDRESS),
+                       wifi_ip[0] ? wifi_ip : "-");
+    pthread_mutex_unlock(&wifi_info);
+    simplelist_addline("%s", (const char *)str(LANG_WIFI_UPDATE));
+    simplelist_addline("%s", (const char *)str(LANG_REPORT));
+}
+
 static int wifi_ok_cancel(int action, struct gui_synclist *lists)
 {
     (void)lists;
+    if (action == ACTION_NONE && wifi_shown != wifi_gen)
+    {
+        wifi_menu_lines();
+        return ACTION_REDRAW;
+    }
     if (action == ACTION_STD_OK)
         return ACTION_STD_CANCEL;
     if (action == ACTION_NONE && wifi_msg)
@@ -753,10 +796,15 @@ static void *wifi_worker(void *arg)
         int was = wifi_state;
         /* off costs one access() a turn; on, one wpa_cli */
         wifi_state = !wifi_is_on() ? 0 : wifi_status(ssid, ip) ? 2 : 1;
+        if (!wifi_state)
+            wifi_note("", "");
         if (was != wifi_state)
+        {
+            wifi_gen++;
             /* not which network: these lines get pasted into issues */
             hiby_debug_log("wifi %ld: state %d -> %d", current_tick / HZ,
                            was, wifi_state);
+        }
         unjoined = wifi_state == 1 ? unjoined + 1 : 0;
         if ((was == 2 && wifi_state != 2) || unjoined == 12)
             /* the network went, or a minute on has joined nothing (v0.39.5
@@ -814,29 +862,13 @@ int hiby_wifi_state_fast(void)
 int hiby_wifi_menu(void)
 {
     struct simplelist_info info;
-    char ssid[WIFI_SSID_LEN], ip[16];
-    bool on;
 
     while (1)
     {
-        on = wifi_is_on();
-        if (on)
-            wifi_status(ssid, ip);
-        else
-            ssid[0] = ip[0] = '\0';
-
         simplelist_info_init(&info, (char *)str(LANG_WIFI), 0, NULL);
         info.action_callback = wifi_ok_cancel;
         info.selection = -1;
-        simplelist_reset_lines();
-        simplelist_addline("%s: %s", (const char *)str(LANG_WIFI),
-                           (const char *)str(on ? LANG_ON : LANG_OFF));
-        simplelist_addline("%s: %s", (const char *)str(LANG_WIFI_NETWORK),
-                           ssid[0] ? ssid : (const char *)str(LANG_BT_DISCONNECTED));
-        simplelist_addline("%s: %s", (const char *)str(LANG_WIFI_ADDRESS),
-                           ip[0] ? ip : "-");
-        simplelist_addline("%s", (const char *)str(LANG_WIFI_UPDATE));
-        simplelist_addline("%s", (const char *)str(LANG_REPORT));
+        wifi_menu_lines();
         info.count = simplelist_get_line_count();
         simplelist_show_list(&info);
 
@@ -844,7 +876,7 @@ int hiby_wifi_menu(void)
             break;
         if (info.selection == 0)
         {
-            if (on)
+            if (wifi_is_on())
                 wifi_off();
             else
                 wifi_on();
@@ -853,7 +885,7 @@ int hiby_wifi_menu(void)
             wifi_show_networks();
         else if (info.selection == 3)
         {
-            if (ip[0])
+            if (wifi_ip[0])
                 wifi_update();
             else
                 splash(HZ*2, ID2P(LANG_BT_DISCONNECTED));

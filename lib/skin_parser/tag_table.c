@@ -204,6 +204,7 @@ static const struct tag_info legal_tags[] =
     TAG(SKIN_TOKEN_BT_VIEW,               "Bm", "", SKIN_REFRESH_DYNAMIC),
     TAG(SKIN_TOKEN_BT_RX_STATUS,          "Bs", "", SKIN_REFRESH_DYNAMIC),
     TAG(SKIN_TOKEN_BT_RX_TITLE,           "Bt", "", SKIN_REFRESH_DYNAMIC),
+    TAG(SKIN_TOKEN_BT_RX_TITLE_BLOCK,     "Bb", "", SKIN_REFRESH_DYNAMIC),
     TAG(SKIN_TOKEN_BT_RX_ARTIST,          "Ba", "", SKIN_REFRESH_DYNAMIC),
     TAG(SKIN_TOKEN_BT_RX_ALBUM,           "Bl", "", SKIN_REFRESH_DYNAMIC),
     TAG(SKIN_TOKEN_BT_RX_NAME,            "Bn", "", SKIN_REFRESH_DYNAMIC),

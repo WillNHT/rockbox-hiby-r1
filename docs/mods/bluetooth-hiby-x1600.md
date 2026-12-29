@@ -9,7 +9,7 @@ Everything is under **Settings → Bluetooth**, laid out like a phone's (Setting
 *   **Bluetooth: On / Off** - select to switch. Turning it on reconnects the last headset that played.
 *   **Devices** - a page of its own, with what is connected after the name. On it:
 *   **Paired Devices** - select one to connect. What a device is doing comes before its name, so a long name cannot push it off the row: `Pairing...`, `Connecting...`, `Connected 80%:` when the headset reports its battery. Select a connected one, or long-press any paired device, for its page.
-*   **Other Devices** - found while the screen is open (`Searching...`). Select one to pair and connect; the search pauses while it does. A device that shows a code asks you to confirm it; one that wants a PIN gets `0000`. Only classic Bluetooth is searched, which is what audio uses: beacons, watches and the like are not listed.
+*   **Other Devices** - found while this page is open (`Searching...`). Select one to pair and connect; the search pauses while it does. Searching takes the radio from whatever plays over it, so while a headset or a sender is connected it does not start by itself: select `Not searching` to start it, and expect the audio to stutter until you leave the page. A device that shows a code asks you to confirm it; one that wants a PIN gets `0000`. Only classic Bluetooth is searched, which is what audio uses: beacons, watches and the like are not listed.
 *   **Forget All Devices** - at the bottom of the Devices page.
 *   **Wired Sync Offset**, **Calibrate Dual Output**, **Wired Level**, and **Music Ducking** while receiving - on the main page.
 
@@ -50,7 +50,7 @@ The value is **Wired Sync Offset**, and each headset keeps its own.
 
 **Receive Audio: On** makes the player a Bluetooth speaker as well: a PC or phone can play to it, and its sound is mixed in with the music. While the sender plays, the music drops by **Music Ducking** (70% unless set otherwise, at the bottom of the screen); it comes back over half a second once the sender has been quiet for a second. The sender's own volume slider sets how loud it plays; its audio is played at twice the level it arrives at (+6 dB, clipped), because a PC at 100% was barely heard.
 
-*   To pair a PC, open the Bluetooth screen with Receive Audio on and pair from the PC. The player is visible and accepts the pairing while the screen is open, with no code to confirm. It announces itself as an audio device (a loudspeaker), which an iPhone needs before it lists it, and stays visible for as long as the screen is open.
+*   To pair a PC, open the Bluetooth screen with Receive Audio on and pair from the PC. The player is visible and accepts the pairing while the screen is open, with no code to confirm. It announces itself as headphones, which is the icon a PC gives it and what an iPhone needs before it lists it, and stays visible for as long as the screen is open. A PC that was paired when it still said loudspeaker may keep the old icon until the player is removed there and paired again.
 *   After that, the PC connects on its own, and is heard within a few seconds. It shows as `(Receiving)` on the screen.
 *   Tapping a paired PC or phone on the screen connects it as a sender, turning Receive Audio on if it was off, and leaves a connected headset where it is.
 *   The sender's audio comes out wherever the music does: the jack, or the headset.
@@ -66,12 +66,12 @@ The Now Playing screen has three layouts, picked by **Bluetooth View** (quickscr
 
 *   **Auto** (default): the player's own screen while only the player plays, the **Receiver** screen while only the sender does, **Both** while both do. With nothing playing the last one stays, so pausing does not swap the screen.
 *   **Player**: the player's screen as before.
-*   **Receiver**: the sender's screen, where the cover and the track were: who is sending, its track, its time and `PC VOLUME`.
+*   **Receiver**: the sender's screen, with nothing of the player's track on it: who is sending, its title wrapped over up to five rows, its artist, album and time, and `PC VOLUME`.
 *   **Both**: the player's screen, with the sender's name and track in the band under the cover.
 
 While the sender plays and the player does not, the keys work the sender, whatever the screen: POWER tap and a headset's play key are its play/pause, and the track keys and a headset's next/prev are its next and previous track. With nothing playing they stay with whichever played last. While the player plays they are the player's. The volume keys are always the player's volume, which the sender's audio goes through too.
 
-Skin tags: `%?Bm<player|receiver|both>`, `%?Bs<stopped|playing|paused>`, `%Bt` title, `%Ba` artist, `%Bl` album, `%Bn` the sender's name, `%Bv` its volume (%), `%Be` / `%Bd` elapsed and duration. Every Snappy skin but Snappy Radio has the Receiver and Both layouts. The Receiver layout keeps the peak meter in the band, and the sender's audio moves it.
+Skin tags: `%?Bm<player|receiver|both>`, `%?Bs<stopped|playing|paused>`, `%Bt` title, `%Bb` the title (or the sender's name without one) wrapped to its viewport and sitting on its bottom edge, `%Ba` artist, `%Bl` album, `%Bn` the sender's name, `%Bv` its volume (%), `%Be` / `%Bd` elapsed and duration. Every Snappy skin but Snappy Radio has the Receiver and Both layouts. The Receiver layout keeps the peak meter in the band, and the sender's audio moves it.
 
 ### Latency: PC to player to headset
 
@@ -85,7 +85,7 @@ The debug log's `bt rx:` line says how much the capture and the ring hold.
 
 ![Receiver view](screenshots/bluetooth-receiver-view.png)
 ![Both view: the sender in the band](screenshots/bluetooth-both-view.png)
-![Receiver on Snappy Animated, Both on Snappy Gauge](screenshots/bluetooth-views-animated.png)
+![Receiver and Both on Snappy Animated](screenshots/bluetooth-views-animated.png)
 
 ### Levels
 

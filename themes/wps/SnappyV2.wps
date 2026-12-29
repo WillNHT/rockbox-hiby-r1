@@ -81,6 +81,7 @@
 %?if(%Bm,=,2)<%Vd(rxvol)>
 %?if(%Bm,=,3)<%Vd(rxs1)>
 %?if(%Bm,=,3)<%Vd(rxs2)>
+%?if(%Bm,!=,2)<%Vd(plname)>
 %Vl(vdrim,27,23,144,24,-)
 %dr(0,0,-,2,D9E021,D9E021)
 %dr(0,22,-,2,D9E021,D9E021)
@@ -203,13 +204,13 @@ SHF%xd(O,%ps)
 %Vl(rxstate,30,206,-30,30,2)
 %Vt(0)
 %al%?Bs<STOPPED|PLAYING|PAUSED>
-%Vl(rxtitle,30,300,-30,70,5)
+%Vl(rxtitle,30,244,-30,240,4)
 %Vt(0)
-%al%s%?Bt<%Bt|%Bn>
-%Vl(rxartist,30,380,-30,40,3)
+%Bb
+%Vl(rxartist,30,492,-30,40,3)
 %Vt(0)
 %al%s%?Ba<%Ba|>
-%Vl(rxalbum,30,426,-30,30,2)
+%Vl(rxalbum,30,536,-30,30,2)
 %Vt(0)
 %al%s%?Bl<%Bl|>
 %Vl(rxtime,30,688,-30,40,3)
@@ -227,6 +228,6 @@ SHF%xd(O,%ps)
 %al%s%?Bt<%Bt%?Ba< - %Ba|>|receiving>
 # Playlist
 # ========
-%V(30,112,-30,34,3)
+%Vl(plname,30,112,-30,34,3)
 %Vt(0)
 %s%al%?pn<%pn|>

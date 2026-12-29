@@ -38,6 +38,9 @@
 #include "skin_engine.h"
 #include "skin_layer.h"
 #include "skin_lyrics.h"
+#ifdef HAVE_HIBY_BLUETOOTH
+#include "hiby_bluetooth.h"
+#endif
 #ifdef HAVE_VIDEO
 #include "video/video_art.h"
 #endif
@@ -295,6 +298,20 @@ static bool do_non_text_tags(struct gui_wps *gwps, struct skin_draw_info *info,
                     skin_lyrics_draw(gwps, skin_vp, ly,
                         (info->refresh_type & SKIN_REFRESH_ALL)
                             == SKIN_REFRESH_ALL);
+            }
+            break;
+#endif
+#if defined(HAVE_HIBY_BLUETOOTH) && defined(HAVE_LYRICS) && !defined(__PCTOOL__)
+        case SKIN_TOKEN_BT_RX_TITLE_BLOCK:
+            if (do_refresh)
+            {
+                char buf[MAX_LINE];
+                const char *s = bt_rx_info('t', buf, sizeof(buf));
+                if (!s)
+                    s = bt_rx_info('n', buf, sizeof(buf));
+                skin_wrapped_draw(gwps, skin_vp, s ? s : "",
+                    (info->refresh_type & SKIN_REFRESH_ALL)
+                        == SKIN_REFRESH_ALL);
             }
             break;
 #endif
@@ -1046,7 +1063,8 @@ void skin_render(struct gui_wps *gwps, unsigned refresh_mode)
          * every pass (see the bottom of this function), so the flag can
          * never survive to the next one's check on its own. */
         if ((dirty || data->use_extra_framebuffer ||
-             skin_art_backdrop_buffer() != NULL) &&
+             skin_art_backdrop_buffer() != NULL ||
+             skin_art_backdrop_left()) &&
             (get_current_activity() == ACTIVITY_WPS ||
              get_current_activity() == ACTIVITY_SCREENSAVER)) /* only clear if in WPS */
         {

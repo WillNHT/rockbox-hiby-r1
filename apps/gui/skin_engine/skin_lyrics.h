@@ -32,6 +32,12 @@ struct skin_lyrics
  * draws only when something moved. */
 void skin_lyrics_draw(struct gui_wps *gwps, struct skin_viewport *svp,
                       const struct skin_lyrics *ly, bool full);
+
+/* Draw s wrapped to the viewport, its last row on the bottom edge. Too
+ * long for the viewport, it ends in "...". When !full it only touches the
+ * screen if s changed. */
+void skin_wrapped_draw(struct gui_wps *gwps, struct skin_viewport *svp,
+                       const char *s, bool full);
 #endif
 
 #endif

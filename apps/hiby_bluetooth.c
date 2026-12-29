@@ -80,6 +80,7 @@
 
 #define BT_MAX_DEVICES   24
 #define BT_NAME_LEN      64
+#define BT_TITLE_LEN     192    /* a video's can be a hundred characters */
 #define BT_MAX_CODECS    8
 #define BT_CODEC_LEN     16
 #define BT_LOCAL_PLAYBACK_DEVICE "plughw:0,0"
@@ -119,7 +120,7 @@ struct bt_device
 /* What the sender is playing, as its AVRCP player says */
 struct bt_now
 {
-    char title[BT_NAME_LEN], artist[BT_NAME_LEN], album[BT_NAME_LEN];
+    char title[BT_TITLE_LEN], artist[BT_NAME_LEN], album[BT_NAME_LEN];
     int status;             /* 0 stopped, 1 playing, 2 paused */
     unsigned long pos, dur; /* ms, pos as it was at tick 'at' */
     long at;
@@ -128,6 +129,9 @@ struct bt_now
 
 enum { BT_OFF, BT_STARTING, BT_ON };
 enum { RX_SETTLED, RX_TURNING_ON, RX_TURNING_OFF };
+/* Searching takes the radio from whatever plays over it, and that is then
+ * all gaps: with a headset or a sender connected it waits to be asked */
+enum { SEARCH_NO, SEARCH_IF_FREE, SEARCH_ASKED };
 
 enum bt_job
 {
@@ -153,7 +157,8 @@ static struct
     int msg;                /* lang id the screen shows once, 0 if none */
     char passkey[8];        /* waiting for the user to confirm it */
     int answer;             /* to the passkey: 1 yes, 0 no, -1 not yet */
-    bool screen;            /* the Bluetooth screen is open: discover */
+    bool screen;            /* the Bluetooth screen is open: be visible */
+    int search;             /* and its devices page: SEARCH_* */
     bool scanning;
     long scan_since;        /* tick discovery (re)started */
     enum bt_job job;        /* UI -> worker, one slot: the latest wins */
@@ -238,7 +243,7 @@ static FILE *bt_popen(const char *cmd)
                  "method return\n string \"Status\"\n variant string \"%s\"\n"
                  " string \"Position\"\n variant uint32 83000\n"
                  " string \"Track\"\n variant array [\n"
-                 " string \"Title\"\n variant string \"Weightless\"\n"
+                 " string \"Title\"\n variant string \"Weightless, Parts 1-6 (Official Extended Version)\"\n"
                  " string \"Artist\"\n variant string \"Marconi Union\"\n"
                  " string \"Album\"\n variant string \"Ambient Transmissions\"\n"
                  " string \"Duration\"\n variant uint32 480000\n ]\n"
@@ -317,7 +322,7 @@ static int bt_acl_count(void)
  * Rockbox for them, and once the audio buffer has filled the kernel can
  * refuse that (ENOMEM): Wi-Fi and Bluetooth then run nothing at all until
  * a restart. A vfork() child borrows our memory until it execs. The child
- * only calls dup2(), fcntl(), alarm(), execl() and _exit(). */
+ * only calls dup2(), fcntl(), alarm(), setpriority(), execl() and _exit(). */
 static pid_t spawn_pid[1024];   /* by the fd hiby_popen() hands out */
 
 /* Debug toggle while Wi-Fi and Bluetooth are broken in v0.39.5, the first
@@ -340,7 +345,9 @@ static bool spawn_forks(void)
 
 /* in and out for its stdin and stdout, or -1. With secs it is killed when
  * it takes longer (SIGALRM; an alarm outlives exec, not fork, so only what
- * cmd execs): bluetoothctl waits for ever for a bluetoothd that is gone. */
+ * cmd execs): bluetoothctl waits for ever for a bluetoothd that is gone.
+ * It also gives way to the audio and the screen, as would a daemon it
+ * started, so none is started with it. */
 static pid_t hiby_spawn(const char *cmd, int in, int out, int secs)
 {
     pid_t pid = vfork();
@@ -354,6 +361,8 @@ static pid_t hiby_spawn(const char *cmd, int in, int out, int secs)
         if (out >= 0 && out != 1)
             dup2(out, 1);
         alarm(secs);
+        if (secs)
+            setpriority(PRIO_PROCESS, 0, 10);
         execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
         _exit(127);
     }
@@ -986,7 +995,7 @@ static void bt_rx_service(const char *mac)
     pthread_mutex_lock(&bt_mtx);
     bt.now = np;
     pthread_mutex_unlock(&bt_mtx);
-    bt_changed();
+    /* no bt_changed(): the skin asks for it, the lists do not show it */
 }
 
 static void bt_set_rx(const char *mac)
@@ -1241,7 +1250,10 @@ static void bt_restart_bluealsa(bool rx)
              rx ? " -p a2dp-sink" : "");
     bt_set_link("");
     bt_set_rx("");
-    bt_cmd(cmd, NULL);
+#ifndef SIMULATOR
+    hiby_debug_log("bt: restarting bluealsa, receive %d", rx);
+    hiby_system(cmd);
+#endif
     for (i = 0; i < 40 && !bt_sink_mac(mac, NULL); i++)
         usleep(100000);
 }
@@ -1505,6 +1517,7 @@ static void *bt_worker(void *arg)
     long next_refresh = 0, next_info = 0;
     FILE *scan = NULL;
     bool scan_rx = false;
+    int rx_gen = 0;
     sigset_t sigpipe;
     (void)arg;
 
@@ -1520,6 +1533,7 @@ static void *bt_worker(void *arg)
         enum bt_job job;
         char mac[18], codec[BT_CODEC_LEN];
         int timeout;
+        bool search;
         char c;
 
         pfd.fd = bt_wake[0];
@@ -1539,26 +1553,27 @@ static void *bt_worker(void *arg)
         {
             /* the one radio pages a headset badly while it is also
                searching: a phone stops its search to pair, too */
-            if (job == BT_JOB_CONNECT && scan)
+            if (job == BT_JOB_CONNECT && scan && bt.scanning)
             {
                 fputs("scan off\n", scan);
                 fflush(scan);
+                bt.scanning = false;
+                /* once it is connected, only if asked again */
+                if (bt.search == SEARCH_ASKED)
+                    bt.search = SEARCH_IF_FREE;
             }
             bt_run_job(job, mac, codec);
-            if (job == BT_JOB_CONNECT && scan)
-            {
-                fputs("scan on\n", scan);
-                fflush(scan);
-            }
-            next_refresh = 0;
+            next_refresh = current_tick;
         }
 
-        /* discovery while the screen is open; BlueZ forgets unpaired
-         * devices when it stops, so it runs until the screen closes.
-         * Receiving, the player is also visible to a PC that wants to pair,
-         * and the agent says yes to whatever it is asked: no PIN, nothing
-         * to confirm. Only while the screen is open, where the user is. */
-        if (bt.screen && bt_power == BT_ON && !scan && (scan = bt_scan_open()))
+        /* Receiving, the player is visible to a PC that wants to pair while
+         * the screen is open, and the agent says yes to whatever it is
+         * asked: no PIN, nothing to confirm. Only then, where the user is.
+         * The same bluetoothctl searches, while the devices page is open. */
+        search = bt.search == SEARCH_ASKED
+                 || (bt.search == SEARCH_IF_FREE && !bt_linked && !bt_rx_linked);
+        if (bt.screen && (bt_rx_on || search) && bt_power == BT_ON && !scan
+            && (scan = bt_scan_open()))
         {
             scan_rx = bt_rx_on;
 #ifndef SIMULATOR
@@ -1567,16 +1582,17 @@ static void *bt_worker(void *arg)
              * class goes in through btmgmt, which the kernel keeps; some
              * builds of it wait on a terminal, so it gets a second, and
              * hciconfig, which the next change of profile undoes, is the
-             * fallback. 4/20: audio, a loudspeaker. */
+             * fallback. 4/24: audio, headphones, which is what a PC then
+             * draws it as; what it was paired as, a PC may remember. */
             if (scan_rx)
             {
                 bt_ctl("discoverable-timeout", "0", NULL);
                 bt_ctl("discoverable", "on", NULL);
-                bt_cmd("hciconfig hci0 class 2>&1 | grep -q 'Class: 0x..04' || { "
-                       "btmgmt class 4 20 </dev/null >/dev/null 2>&1 & p=$!; "
+                bt_cmd("hciconfig hci0 class 2>&1 | grep -q 'Class: 0x..0418' || { "
+                       "btmgmt class 4 24 </dev/null >/dev/null 2>&1 & p=$!; "
                        "sleep 1; kill $p 2>/dev/null; "
-                       "hciconfig hci0 class 2>&1 | grep -q 'Class: 0x..04' || "
-                       "hciconfig hci0 class 0x240414 2>&1; }; "
+                       "hciconfig hci0 class 2>&1 | grep -q 'Class: 0x..0418' || "
+                       "hciconfig hci0 class 0x240418 2>&1; }; "
                        "hciconfig hci0 class 2>&1", NULL);
             }
 #endif
@@ -1585,9 +1601,9 @@ static void *bt_worker(void *arg)
                       "discoverable on\n", scan);
             /* audio goes over classic Bluetooth: searching low energy too
                lists every beacon, watch and light bulb around */
-            fputs("menu scan\ntransport bredr\nback\nscan on\n", scan);
+            fputs("menu scan\ntransport bredr\nback\n", scan);
             fflush(scan);
-            bt.scan_since = current_tick;
+            bt.scanning = false;
         }
         else if (scan && (fputs(scan_rx ? "yes\n" : "\n", scan) == EOF
                           || fflush(scan) == EOF))
@@ -1597,16 +1613,23 @@ static void *bt_worker(void *arg)
             bt_scan_close(scan);
             scan = NULL;
         }
-        else if ((!bt.screen || bt_power != BT_ON || scan_rx != bt_rx_on) && scan)
+        else if (scan && (!bt.screen || bt_power != BT_ON || scan_rx != bt_rx_on
+                          || (!scan_rx && !search)))
         {
             fputs(scan_rx ? "discoverable off\nscan off\nexit\n" : "scan off\nexit\n",
                   scan);
             bt_scan_close(scan);
             scan = NULL;
         }
-        if (bt.scanning != (scan != NULL))
+        if (bt.scanning != (scan && search))
         {
-            bt.scanning = scan != NULL;
+            bt.scanning = scan && search;
+            if (scan)
+            {
+                fputs(bt.scanning ? "scan on\n" : "scan off\n", scan);
+                fflush(scan);
+            }
+            bt.scan_since = next_refresh = current_tick;
             bt_changed();
         }
         if (bt_power != BT_ON)
@@ -1632,9 +1655,13 @@ static void *bt_worker(void *arg)
             pthread_mutex_unlock(&bt_mtx);
             bt_rx_service(mac);
         }
-        if (bt.screen && TIME_AFTER(current_tick, next_refresh))
+        /* three commands a turn: often only while they can find something,
+           and at once for a sender that has just come */
+        if (bt.screen && (!TIME_BEFORE(current_tick, next_refresh)
+                          || rx_gen != bt_rx_gen))
         {
-            next_refresh = current_tick + 2*HZ;
+            next_refresh = current_tick + (bt.scanning ? 2*HZ : 10*HZ);
+            rx_gen = bt_rx_gen;
             bt_refresh_devices();
         }
         if (bt.screen && bt_linked && TIME_AFTER(current_tick, next_info))
@@ -2564,6 +2591,11 @@ static void bt_list(bool devices)
     struct simplelist_info info;
     int sel = 0;
 
+    if (devices)
+    {
+        bt.search = SEARCH_IF_FREE;
+        bt_wake_worker();
+    }
     while (1)
     {
         bt_devices = devices;
@@ -2617,7 +2649,8 @@ static void bt_list(bool devices)
                 break;
             }
             case ROW_SEARCH:
-                bt_wake_worker();   /* a stopped search starts again */
+                bt.search = SEARCH_ASKED;
+                bt_wake_worker();
                 break;
             case ROW_FORGET_ALL:
             {
@@ -2643,6 +2676,11 @@ static void bt_list(bool devices)
                 break;
         }
         bt_snapshot();
+    }
+    if (devices)
+    {
+        bt.search = SEARCH_NO;
+        bt_wake_worker();
     }
 }
 
