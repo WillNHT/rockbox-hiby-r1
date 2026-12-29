@@ -21,7 +21,7 @@
  * at spaces, or anywhere in CJK text. */
 
 #include "config.h"
-#include <string.h>
+#include "string-extra.h"
 #include "system.h"
 #include "font.h"
 #include "rbunicode.h"
