@@ -53,11 +53,12 @@
 #title    { top: 720px; height: 46px; font-family: title }
 #footer   { top: 768px; height: 30px; font-family: small }
 
+#plname   { top: 112px; height: 34px; font-family: body }
 #rxfrom   { top: 170px; height: 30px; font-family: small; color: #D9E021 }
 #rxstate  { top: 206px; height: 30px; font-family: small }
-#rxtitle  { top: 300px; height: 70px; font-family: big }
-#rxartist { top: 380px; height: 40px; font-family: body }
-#rxalbum  { top: 426px; height: 30px; font-family: small }
+#rxtitle  { top: 244px; height: 240px; font-family: title }
+#rxartist { top: 492px; height: 40px; font-family: body }
+#rxalbum  { top: 536px; height: 30px; font-family: small }
 #rxtime   { top: 688px; height: 40px; font-family: body }
 #rxvol    { top: 768px; height: 30px; font-family: small }
 #rxs1     { top: 580px; height: 30px; font-family: small; color: #D9E021 }
@@ -267,7 +268,7 @@ SHF%xd(O,%ps)
 %al%?Bs<STOPPED|PLAYING|PAUSED>
 </div>
 <div id="rxtitle" class="row glass" when="%Bm = 2">
-%al%s%?Bt<%Bt|%Bn>
+%Bb
 </div>
 <div id="rxartist" class="row glass" when="%Bm = 2">
 %al%s%?Ba<%Ba|>
@@ -292,7 +293,7 @@ SHF%xd(O,%ps)
  Playlist
  ========
 -->
-<div class="row glass" style="top: 112px; height: 34px; font-family: body">
+<div id="plname" class="row glass" when="%Bm != 2">
 %s%al%?pn<%pn|>
 </div>
 </skin>

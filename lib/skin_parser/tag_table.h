@@ -235,6 +235,8 @@ enum skin_token_type {
     SKIN_TOKEN_BT_RX_VOLUME,
     SKIN_TOKEN_BT_RX_ELAPSED,
     SKIN_TOKEN_BT_RX_DURATION,
+    /* Its title, or its name, wrapped to the viewport */
+    SKIN_TOKEN_BT_RX_TITLE_BLOCK,
     /* "dynamic" or "static" while a station is on air, empty otherwise. */
     SKIN_TOKEN_RADIO_KIND,
 

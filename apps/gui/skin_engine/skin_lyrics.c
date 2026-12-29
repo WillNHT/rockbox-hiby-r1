@@ -49,8 +49,10 @@ static bool breaks_anywhere(ucschar_t ch)
            (ch >= 0xf900 && ch <= 0xfaff) || (ch >= 0xff00 && ch <= 0xffef);
 }
 
-/* Splits s into rows no wider than w; returns the row count (>= 1). */
-static int wrap(const char *s, struct font *pf, int w, struct row *rows)
+/* Splits s into rows no wider than w; returns the row count (>= 1). The
+ * last of max rows takes all that is left. */
+static int wrap(const char *s, struct font *pf, int w, struct row *rows,
+                int max)
 {
     const unsigned char *p = (const unsigned char *)s;
     int n = 0;
@@ -78,7 +80,7 @@ static int wrap(const char *s, struct font *pf, int w, struct row *rows)
             brk_width = width;
         }
 
-        if (width + cw > w && at > start && n < MAX_ROWS - 1)
+        if (width + cw > w && at > start && n < max - 1)
         {
             if (brk > start)
             {
@@ -109,7 +111,7 @@ static int wrap(const char *s, struct font *pf, int w, struct row *rows)
 static int line_rows(int i, struct font *pf, int w, struct row *rows)
 {
     const char *s = lyrics_line(i);
-    return s ? wrap(s, pf, w, rows) : 1;
+    return s ? wrap(s, pf, w, rows, MAX_ROWS) : 1;
 }
 
 static unsigned mix(unsigned a, unsigned b, int pct)
@@ -137,7 +139,7 @@ static void draw_line(struct screen *display, struct viewport *vp,
 
     if (!s)
         return;
-    n = wrap(s, pf, w, rows);
+    n = wrap(s, pf, w, rows, MAX_ROWS);
     for (int r = 0; r < n; r++)
     {
         int y = top + r * (int)pf->height;
@@ -273,6 +275,45 @@ void skin_lyrics_draw(struct gui_wps *gwps, struct skin_viewport *svp,
     display->set_foreground(vp->fg_pattern);
     display->set_drawmode(DRMODE_SOLID);
     display->set_viewport_ex(vp, VP_FLAG_VP_SET_CLEAN);
+}
+
+void skin_wrapped_draw(struct gui_wps *gwps, struct skin_viewport *svp,
+                       const char *s, bool full)
+{
+    static char last[ROW_BYTES];
+    struct screen *display = gwps->display;
+    struct viewport *vp = &svp->vp;
+    struct font *pf = font_get(vp->font);
+    int lh = pf->height, n, y;
+    struct row rows[MAX_ROWS];
+    char buf[ROW_BYTES + 3];
+
+    if (!full && !strcmp(s, last))
+        return;
+    strmemccpy(last, s, sizeof(last));
+
+    display->set_viewport_ex(vp, VP_FLAG_VP_SET_CLEAN);
+    if (!full)
+        skin_layer_clear_viewport(display, svp);
+    n = wrap(last, pf, vp->width, rows, MAX(1, MIN(vp->height / lh, MAX_ROWS)));
+    y = vp->height - n * lh;
+    display->set_drawmode(DRMODE_FG);
+    for (int r = 0; r < n; r++, y += lh)
+    {
+        int len = rows[r].len, w;
+
+        memcpy(buf, last + rows[r].start, len);
+        buf[len] = '\0';
+        /* only the last row can be too wide */
+        while (display->getstringsize(buf, &w, NULL), w > vp->width && len > 0)
+        {
+            while (--len > 0 && (buf[len] & 0xc0) == 0x80)
+                ;
+            strcpy(buf + len, "...");
+        }
+        display->putsxy(0, y, buf);
+    }
+    display->set_drawmode(DRMODE_SOLID);
 }
 
 #endif /* HAVE_LYRICS && !__PCTOOL__ */

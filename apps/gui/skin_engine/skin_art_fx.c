@@ -272,6 +272,8 @@ static int      bd_x, bd_y, bd_w, bd_h, bd_radius, bd_veil;
 static unsigned bd_ground;
 static int      bd_rendered_for = -1; /* art handle the buffer shows       */
 static bool     bd_active;            /* the LCD is showing bd_buf         */
+static bool     bd_off;               /* the skin has %Cb switched off     */
+static bool     bd_left;              /* it went, the panel still shows it */
 
 /* Where %Cd put the cover on the panel, in absolute coordinates: the
  * viewport origin is only known while rendering, so it is noted then. */
@@ -316,6 +318,7 @@ static void bd_set_active(bool on)
     if (bd_active == on)
         return;
     bd_active = on;
+    bd_left = !on;
     screens[SCREEN_MAIN].backdrop_show(on ? (char *)bd_buf : NULL);
 }
 
@@ -510,9 +513,34 @@ fb_data *skin_art_backdrop_buffer(void)
     return bd_active ? bd_buf : NULL;
 }
 
+bool skin_art_backdrop_left(void)
+{
+    bool left = bd_left;
+    bd_left = false;
+    return left;
+}
+
+/* The viewport %Cb is in is not enabled, as the last pass left it */
+static bool bd_switched_off(struct wps_data *data)
+{
+    char *buf = get_skin_buffer(data);
+    struct skin_element *el;
+
+    for (el = SKINOFFSETTOPTR(buf, data->tree); el;
+         el = SKINOFFSETTOPTR(buf, el->next))
+    {
+        struct skin_viewport *svp = SKINOFFSETTOPTR(buf, el->data);
+        if (svp && svp->builds_backdrop &&
+            !(svp->hidden_flags & VP_DRAW_HIDDEN))
+            return false;
+    }
+    return true;
+}
+
 void skin_art_fx_prepare(struct gui_wps *gwps)
 {
     int handle;
+    bool off;
 
     if (!gwps || !bd_owner || gwps->data != bd_owner)
     {
@@ -524,8 +552,17 @@ void skin_art_fx_prepare(struct gui_wps *gwps)
         return;
     }
 
+    /* A layout without the picture (the receiver view) must not have it
+     * behind the text: every viewport clears again when that changes. */
+    off = bd_switched_off(gwps->data);
+    if (off != bd_off)
+    {
+        bd_off = off;
+        skin_request_full_update(WPS);
+    }
+
     handle = art_handle(gwps);
-    if (handle < 0)
+    if (handle < 0 || off)
     {
         bd_set_active(false);
         return;

@@ -80,6 +80,7 @@
 
 #define BT_MAX_DEVICES   24
 #define BT_NAME_LEN      64
+#define BT_TITLE_LEN     192    /* a video's can be a hundred characters */
 #define BT_MAX_CODECS    8
 #define BT_CODEC_LEN     16
 #define BT_LOCAL_PLAYBACK_DEVICE "plughw:0,0"
@@ -119,7 +120,7 @@ struct bt_device
 /* What the sender is playing, as its AVRCP player says */
 struct bt_now
 {
-    char title[BT_NAME_LEN], artist[BT_NAME_LEN], album[BT_NAME_LEN];
+    char title[BT_TITLE_LEN], artist[BT_NAME_LEN], album[BT_NAME_LEN];
     int status;             /* 0 stopped, 1 playing, 2 paused */
     unsigned long pos, dur; /* ms, pos as it was at tick 'at' */
     long at;
@@ -238,7 +239,7 @@ static FILE *bt_popen(const char *cmd)
                  "method return\n string \"Status\"\n variant string \"%s\"\n"
                  " string \"Position\"\n variant uint32 83000\n"
                  " string \"Track\"\n variant array [\n"
-                 " string \"Title\"\n variant string \"Weightless\"\n"
+                 " string \"Title\"\n variant string \"Weightless, Parts 1-6 (Official Extended Version)\"\n"
                  " string \"Artist\"\n variant string \"Marconi Union\"\n"
                  " string \"Album\"\n variant string \"Ambient Transmissions\"\n"
                  " string \"Duration\"\n variant uint32 480000\n ]\n"
