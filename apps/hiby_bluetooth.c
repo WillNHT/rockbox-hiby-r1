@@ -1568,16 +1568,17 @@ static void *bt_worker(void *arg)
              * class goes in through btmgmt, which the kernel keeps; some
              * builds of it wait on a terminal, so it gets a second, and
              * hciconfig, which the next change of profile undoes, is the
-             * fallback. 4/20: audio, a loudspeaker. */
+             * fallback. 4/24: audio, headphones, which is what a PC then
+             * draws it as; what it was paired as, a PC may remember. */
             if (scan_rx)
             {
                 bt_ctl("discoverable-timeout", "0", NULL);
                 bt_ctl("discoverable", "on", NULL);
-                bt_cmd("hciconfig hci0 class 2>&1 | grep -q 'Class: 0x..04' || { "
-                       "btmgmt class 4 20 </dev/null >/dev/null 2>&1 & p=$!; "
+                bt_cmd("hciconfig hci0 class 2>&1 | grep -q 'Class: 0x..0418' || { "
+                       "btmgmt class 4 24 </dev/null >/dev/null 2>&1 & p=$!; "
                        "sleep 1; kill $p 2>/dev/null; "
-                       "hciconfig hci0 class 2>&1 | grep -q 'Class: 0x..04' || "
-                       "hciconfig hci0 class 0x240414 2>&1; }; "
+                       "hciconfig hci0 class 2>&1 | grep -q 'Class: 0x..0418' || "
+                       "hciconfig hci0 class 0x240418 2>&1; }; "
                        "hciconfig hci0 class 2>&1", NULL);
             }
 #endif
